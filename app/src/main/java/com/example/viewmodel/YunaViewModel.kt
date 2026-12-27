@@ -57,13 +57,18 @@ import com.example.model.YunaMotion
 import com.example.model.YunaOutfit
 import com.example.model.YunaReminder
 import com.example.model.YunaRoom
+import com.example.model.YunaTouchZone
 import com.example.model.YunaUiState
+import com.example.service.FloatingYunaService
+import com.example.service.FloatingYunaStateHolder
 import com.example.service.ScreenCaptureService
 import com.example.service.ScreenFrameHolder
 import com.example.service.VoiceAssistantManager
 import com.example.service.WakeWordService
 import com.example.service.YunaFolderSyncManager
+import com.example.service.YunaNotificationHelper
 import com.example.service.YunaReminderReceiver
+import com.example.service.YunaTouchReactions
 import com.example.voice.YunaVoiceCommand
 import com.example.voice.YunaVoiceCommands
 import com.example.wake.VoskWakeWordEngine
@@ -105,13 +110,7 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
     private val weatherClient = WeatherBriefingClient()
     private val folderSync = YunaFolderSyncManager(application)
 
-    private val _uiState = MutableStateFlow(
-        YunaUiState(
-            pipSupported = application.packageManager.hasSystemFeature(
-                PackageManager.FEATURE_PICTURE_IN_PICTURE
-            )
-        )
-    )
+    private val _uiState = MutableStateFlow(YunaUiState())
     val uiState: StateFlow<YunaUiState> = _uiState.asStateFlow()
 
     private var expressionResetJob: Job? = null
@@ -288,7 +287,19 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                     dailyTasks = saved.dailyTasks,
                     briefingCity = saved.briefingCity,
                     weatherSnapshot = WeatherSnapshot(cityLabel = saved.briefingCity),
+                    overlaySizeScale = saved.overlaySizeScale,
+                    overlayOpacity = saved.overlayOpacity,
                     speechBubble = welcomeBubble
+                )
+            }
+            FloatingYunaStateHolder.update {
+                it.copy(
+                    sizeScale = saved.overlaySizeScale,
+                    opacity = saved.overlayOpacity,
+                    posXFraction = saved.overlayPosXFraction,
+                    posYFraction = saved.overlayPosYFraction,
+                    outfit = saved.selectedOutfit,
+                    autoWalkEnabled = saved.autoWalkEnabled
                 )
             }
             val app = getApplication<Application>()
@@ -358,6 +369,16 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                     prefsRepo.saveWakeWordEnabled(false)
+                }
+            }
+        }
+        viewModelScope.launch {
+            FloatingYunaStateHolder.state.collect { snap ->
+                _uiState.update {
+                    it.copy(
+                        isFloatingOverlayActive = snap.isRunning,
+                        isFloatingOverlayHidden = snap.isHidden
+                    )
                 }
             }
         }
@@ -615,6 +636,8 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         scheduleSpeechBubbleHide()
+        FloatingYunaStateHolder.update { it.copy(outfit = outfit) }
+        FloatingYunaService.refreshStyle(getApplication())
         viewModelScope.launch { prefsRepo.saveOutfit(outfit) }
         autoSyncFolderIfLinked()
         val label = getApplication<Application>().getString(outfit.labelRes)
@@ -1047,23 +1070,28 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onBodyTap() {
+        onTouchZone(YunaTouchZone.TORSO)
+    }
+
+    fun onTouchZone(zone: YunaTouchZone) {
         val state = _uiState.value
         recordUserActivity(wakeIfSleeping = true)
+        val reaction = YunaTouchReactions.forZone(zone)
         val line = if (state.isSleeping) {
-            "Eep! Whoa—I'm awake now!"
+            "Ooh~ you tapped me awake!"
         } else {
-            bodyWiggleLines.random()
+            reaction.lines.random()
         }
         _uiState.update {
             it.copy(
                 isSleeping = false,
-                expression = YunaExpression.SURPRISED,
+                expression = reaction.expression,
                 speechBubble = line,
                 reactionBurstId = System.currentTimeMillis()
             )
         }
         scheduleSpeechBubbleHide()
-        scheduleExpressionReset(1800L)
+        scheduleExpressionReset(if (zone == YunaTouchZone.HEAD) 2600L else 1900L)
     }
 
     fun onUserTyping() {
@@ -1586,7 +1614,24 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleAutoWalk(enabled: Boolean) {
         _uiState.update { it.copy(autoWalkEnabled = enabled) }
+        FloatingYunaStateHolder.update { it.copy(autoWalkEnabled = enabled) }
         viewModelScope.launch { prefsRepo.saveAutoWalk(enabled) }
+    }
+
+    fun setOverlaySizeScale(scale: Float) {
+        val clamped = scale.coerceIn(0.6f, 1.4f)
+        _uiState.update { it.copy(overlaySizeScale = clamped) }
+        FloatingYunaStateHolder.update { it.copy(sizeScale = clamped) }
+        FloatingYunaService.refreshStyle(getApplication())
+        viewModelScope.launch { prefsRepo.saveOverlaySizeScale(clamped) }
+    }
+
+    fun setOverlayOpacity(opacity: Float) {
+        val clamped = opacity.coerceIn(0.35f, 1.0f)
+        _uiState.update { it.copy(overlayOpacity = clamped) }
+        FloatingYunaStateHolder.update { it.copy(opacity = clamped) }
+        FloatingYunaService.refreshStyle(getApplication())
+        viewModelScope.launch { prefsRepo.saveOverlayOpacity(clamped) }
     }
 
     fun toggleDanceToMusic(enabled: Boolean) {
@@ -1784,6 +1829,16 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         }
         scheduleSpeechBubbleHide()
         scheduleInactivitySleep()
+        val app = getApplication<Application>()
+        due.forEach { reminder ->
+            cancelAlarmFallback(reminder)
+            YunaNotificationHelper.postReminderNotification(
+                context = app,
+                message = reminder.message,
+                isAlarm = reminder.isAlarm,
+                notifId = reminder.id.hashCode() and 0x7FFF
+            )
+        }
         voiceManager.speak(prefix + firedNow.message, YunaExpression.HAPPY)
         viewModelScope.launch { prefsRepo.saveReminders(updated) }
     }
@@ -1935,10 +1990,6 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         scheduleSpeechBubbleHide()
-    }
-
-    fun onPipModeChanged(inPip: Boolean) {
-        _uiState.update { it.copy(isInPipMode = inPip) }
     }
 
     fun toggleMotionPanel() {

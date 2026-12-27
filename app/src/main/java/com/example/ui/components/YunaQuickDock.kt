@@ -17,8 +17,8 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MeetingRoom
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.NightsStay
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.SentimentSatisfiedAlt
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Stop
@@ -56,7 +56,7 @@ fun YunaQuickDock(
     isListening: Boolean,
     handsFreeMode: Boolean,
     isSleeping: Boolean,
-    pipSupported: Boolean,
+    floatingOverlayActive: Boolean = false,
     showMotionPanel: Boolean,
     showFocusPanel: Boolean,
     timerActive: Boolean,
@@ -264,17 +264,21 @@ fun YunaQuickDock(
                         },
                         modifier = Modifier.testTag("menu_item_sleep")
                     )
-                    if (pipSupported) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.menu_pop_out)) },
-                            leadingIcon = { Icon(Icons.Rounded.OpenInNew, contentDescription = null) },
-                            onClick = {
-                                menuExpanded = false
-                                onPopOutClick()
-                            },
-                            modifier = Modifier.testTag("menu_item_pop_out")
-                        )
-                    }
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                stringResource(
+                                    if (floatingOverlayActive) R.string.floating_stop_button else R.string.menu_pop_out
+                                )
+                            )
+                        },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null) },
+                        onClick = {
+                            menuExpanded = false
+                            onPopOutClick()
+                        },
+                        modifier = Modifier.testTag("menu_item_pop_out")
+                    )
                     HorizontalDivider()
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.menu_settings)) },

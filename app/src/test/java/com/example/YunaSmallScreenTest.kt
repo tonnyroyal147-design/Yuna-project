@@ -226,7 +226,7 @@ class YunaSmallScreenTest {
 
         renderScreen(
             initialState = YunaUiState(
-                pipSupported = true,
+                isFloatingOverlayActive = false,
                 speechBubble = "Hi hi! Ready?"
             ),
             onToggleMotionPanel = { motionOpened = true },

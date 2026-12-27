@@ -62,7 +62,11 @@ data class YunaStoredData(
     val wakeWordPauseLowBattery: Boolean = true,
     val outreachLeads: List<OutreachLead> = emptyList(),
     val dailyTasks: List<DailyTask> = emptyList(),
-    val briefingCity: String = "Nairobi"
+    val briefingCity: String = "Nairobi",
+    val overlaySizeScale: Float = 1.0f,
+    val overlayOpacity: Float = 1.0f,
+    val overlayPosXFraction: Float = 0.78f,
+    val overlayPosYFraction: Float = 0.72f
 )
 
 class YunaPreferencesRepository(private val context: Context) {
@@ -97,6 +101,10 @@ class YunaPreferencesRepository(private val context: Context) {
         val OUTREACH_LEADS = stringPreferencesKey("outreach_leads_json")
         val DAILY_TASKS = stringPreferencesKey("daily_tasks_json")
         val BRIEFING_CITY = stringPreferencesKey("briefing_city")
+        val OVERLAY_SIZE_SCALE = floatPreferencesKey("overlay_size_scale")
+        val OVERLAY_OPACITY = floatPreferencesKey("overlay_opacity")
+        val OVERLAY_POS_X = floatPreferencesKey("overlay_pos_x_fraction")
+        val OVERLAY_POS_Y = floatPreferencesKey("overlay_pos_y_fraction")
     }
 
     val storedData: Flow<YunaStoredData> = context.yunaDataStore.data.map { prefs ->
@@ -131,7 +139,11 @@ class YunaPreferencesRepository(private val context: Context) {
             wakeWordPauseLowBattery = prefs[Keys.WAKE_WORD_PAUSE_LOW_BATTERY] ?: true,
             outreachLeads = decodeOutreachLeads(prefs[Keys.OUTREACH_LEADS].orEmpty()),
             dailyTasks = decodeDailyTasks(prefs[Keys.DAILY_TASKS].orEmpty()),
-            briefingCity = prefs[Keys.BRIEFING_CITY]?.takeIf { it.isNotBlank() } ?: "Nairobi"
+            briefingCity = prefs[Keys.BRIEFING_CITY]?.takeIf { it.isNotBlank() } ?: "Nairobi",
+            overlaySizeScale = (prefs[Keys.OVERLAY_SIZE_SCALE] ?: 1.0f).coerceIn(0.6f, 1.4f),
+            overlayOpacity = (prefs[Keys.OVERLAY_OPACITY] ?: 1.0f).coerceIn(0.35f, 1.0f),
+            overlayPosXFraction = (prefs[Keys.OVERLAY_POS_X] ?: 0.78f).coerceIn(0f, 1f),
+            overlayPosYFraction = (prefs[Keys.OVERLAY_POS_Y] ?: 0.72f).coerceIn(0f, 1f)
         )
     }
 
@@ -277,6 +289,25 @@ class YunaPreferencesRepository(private val context: Context) {
     suspend fun saveBriefingCity(city: String) {
         context.yunaDataStore.edit { prefs ->
             prefs[Keys.BRIEFING_CITY] = city.trim().take(60).ifBlank { "Nairobi" }
+        }
+    }
+
+    suspend fun saveOverlaySizeScale(scale: Float) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.OVERLAY_SIZE_SCALE] = scale.coerceIn(0.6f, 1.4f)
+        }
+    }
+
+    suspend fun saveOverlayOpacity(opacity: Float) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.OVERLAY_OPACITY] = opacity.coerceIn(0.35f, 1.0f)
+        }
+    }
+
+    suspend fun saveOverlayPosition(xFraction: Float, yFraction: Float) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.OVERLAY_POS_X] = xFraction.coerceIn(0f, 1f)
+            prefs[Keys.OVERLAY_POS_Y] = yFraction.coerceIn(0f, 1f)
         }
     }
 

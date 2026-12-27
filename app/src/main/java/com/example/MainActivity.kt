@@ -2,7 +2,6 @@ package com.example
 
 import android.Manifest
 import android.app.Activity
-import android.app.PictureInPictureParams
 import android.appwidget.AppWidgetManager
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -10,13 +9,11 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.res.Configuration
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -29,6 +26,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.configureAppCheck
 import com.example.model.OutreachEmailDraft
+import com.example.service.FloatingYunaService
+import com.example.service.FloatingYunaStateHolder
 import com.example.ui.YunaScreen
 import com.example.ui.theme.YunaTheme
 import com.example.viewmodel.YunaViewModel
@@ -60,9 +59,6 @@ class MainActivity : ComponentActivity() {
             }
 
             LaunchedEffect(Unit) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    viewModel.onPipModeChanged(isInPictureInPictureMode)
-                }
                 if (intent?.getBooleanExtra(YunaWidgetProvider.EXTRA_OPEN_VOICE, false) == true) {
                     intent.removeExtra(YunaWidgetProvider.EXTRA_OPEN_VOICE)
                     val hasMic = ContextCompat.checkSelfPermission(
@@ -92,6 +88,24 @@ class MainActivity : ComponentActivity() {
                 ActivityResultContracts.RequestPermission()
             ) { _ ->
                 launchScreenCapturePrompt(screenCaptureLauncher)
+            }
+
+            val reminderNotifLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestPermission()
+            ) { granted ->
+                if (!granted) {
+                    viewModel.showSnack(getString(R.string.reminder_notif_permission_needed))
+                }
+            }
+
+            val overlayPermissionLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.StartActivityForResult()
+            ) { _ ->
+                if (Settings.canDrawOverlays(this@MainActivity)) {
+                    FloatingYunaService.start(this@MainActivity)
+                } else {
+                    viewModel.showSnack(getString(R.string.floating_permission_needed))
+                }
             }
 
             // Zero-permission system Document Picker for .vrm models and .vrma / Mixamo .fbx motions
@@ -145,6 +159,7 @@ class MainActivity : ComponentActivity() {
                     onTapYuna = viewModel::onYunaTapped,
                     onHeadPat = viewModel::onHeadPat,
                     onBodyTap = viewModel::onBodyTap,
+                    onTouchZone = viewModel::onTouchZone,
                     onDragChanged = viewModel::onDragChanged,
                     onToggleSleep = viewModel::toggleSleep,
                     onToggleChatExpanded = viewModel::toggleChatExpanded,
@@ -166,7 +181,7 @@ class MainActivity : ComponentActivity() {
                     onCheckInMood = viewModel::checkInMood,
                     onOpenSettings = { viewModel.setSettingsVisible(true) },
                     onCloseSettings = { viewModel.setSettingsVisible(false) },
-                    onPopOutClick = ::enterYunaPipMode,
+                    onPopOutClick = { toggleFloatingOverlay(overlayPermissionLauncher) },
                     onSelectMode = viewModel::selectMode,
                     onSelectOutfit = viewModel::selectOutfit,
                     onCycleOutfit = viewModel::cycleOutfit,
@@ -212,9 +227,31 @@ class MainActivity : ComponentActivity() {
                     onSelectFocusMinutes = viewModel::selectFocusMinutes,
                     onToggleFocusStartPause = viewModel::toggleFocusStartPause,
                     onResetFocusTimer = viewModel::resetFocusTimer,
-                    onOpenReminders = { viewModel.setRemindersSheetVisible(true) },
+                    onOpenReminders = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            val hasNotif = ContextCompat.checkSelfPermission(
+                                this,
+                                Manifest.permission.POST_NOTIFICATIONS
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (!hasNotif) {
+                                reminderNotifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        }
+                        viewModel.setRemindersSheetVisible(true)
+                    },
                     onCloseReminders = { viewModel.setRemindersSheetVisible(false) },
-                    onAddReminder = viewModel::addReminder,
+                    onAddReminder = { msg, mins, isAlarm ->
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            val hasNotif = ContextCompat.checkSelfPermission(
+                                this,
+                                Manifest.permission.POST_NOTIFICATIONS
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (!hasNotif) {
+                                reminderNotifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        }
+                        viewModel.addReminder(msg, mins, isAlarm)
+                    },
                     onToggleReminder = viewModel::toggleReminder,
                     onDeleteReminder = viewModel::deleteReminder,
                     onDismissReminderAlert = viewModel::dismissReminderAlert,
@@ -292,7 +329,9 @@ class MainActivity : ComponentActivity() {
                     onCopyEmailDraft = ::copyDraftToClipboard,
                     onApproveEmailDraft = ::openApprovedEmailDraft,
                     onDismissEmailDraft = viewModel::dismissEmailDraft,
-                    onDeleteOutreachLead = viewModel::deleteOutreachLead
+                    onDeleteOutreachLead = viewModel::deleteOutreachLead,
+                    onOverlaySizeChange = viewModel::setOverlaySizeScale,
+                    onOverlayOpacityChange = viewModel::setOverlayOpacity
                 )
             }
         }
@@ -309,17 +348,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun enterYunaPipMode() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
-        ) {
-            val params = PictureInPictureParams.Builder()
-                .setAspectRatio(Rational(1, 1))
-                .build()
-            enterPictureInPictureMode(params)
-        } else {
-            viewModel.showSnack("Picture-in-Picture isn't supported on this device.")
+    private fun toggleFloatingOverlay(
+        overlayPermissionLauncher: androidx.activity.result.ActivityResultLauncher<Intent>
+    ) {
+        if (FloatingYunaStateHolder.state.value.isRunning) {
+            FloatingYunaService.stop(this)
+            viewModel.showSnack("Floating Yuna closed.")
+            return
         }
+        if (!Settings.canDrawOverlays(this)) {
+            viewModel.showSnack(getString(R.string.floating_permission_needed))
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName")
+            )
+            runCatching { overlayPermissionLauncher.launch(intent) }
+            return
+        }
+        FloatingYunaService.start(this)
+        viewModel.showSnack("Yuna is now floating! Switch apps anytime.")
     }
 
     private fun requestPinYunaWidget() {
@@ -394,13 +441,5 @@ class MainActivity : ComponentActivity() {
                 viewModel.showSnack(getString(R.string.permission_mic_denied))
             }
         }
-    }
-
-    override fun onPictureInPictureModeChanged(
-        isInPictureInPictureMode: Boolean,
-        newConfig: Configuration
-    ) {
-        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        viewModel.onPipModeChanged(isInPictureInPictureMode)
     }
 }

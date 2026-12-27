@@ -120,6 +120,9 @@ fun YunaSettingsSheet(
     onToggleWakeWordLowBattery: (Boolean) -> Unit = {},
     onImportVoskModel: () -> Unit = {},
     onOpenAppSettings: () -> Unit = {},
+    onToggleFloatingOverlay: () -> Unit = {},
+    onOverlaySizeChange: (Float) -> Unit = {},
+    onOverlayOpacityChange: (Float) -> Unit = {},
     onClearChat: () -> Unit,
     onForgetMe: () -> Unit
 ) {
@@ -202,6 +205,16 @@ fun YunaSettingsSheet(
                     )
                 }
             }
+
+            // Floating Companion overlay controls (WindowManager, transparent background)
+            FloatingCompanionSection(
+                isRunning = state.isFloatingOverlayActive,
+                sizeScale = state.overlaySizeScale,
+                opacity = state.overlayOpacity,
+                onToggleFloating = onToggleFloatingOverlay,
+                onSizeChange = onOverlaySizeChange,
+                onOpacityChange = onOverlayOpacityChange
+            )
 
             // Hey Yuna offline wake-word controls
             YunaWakeWordSection(
@@ -918,3 +931,97 @@ private fun PhoneFolderSyncSection(
     }
 }
 
+@Composable
+private fun FloatingCompanionSection(
+    isRunning: Boolean,
+    sizeScale: Float,
+    opacity: Float,
+    onToggleFloating: () -> Unit,
+    onSizeChange: (Float) -> Unit,
+    onOpacityChange: (Float) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("floating_companion_section")
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.floating_section_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = stringResource(R.string.floating_section_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            FilledTonalButton(
+                onClick = onToggleFloating,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("floating_toggle_button")
+            ) {
+                Text(
+                    stringResource(
+                        if (isRunning) R.string.floating_stop_button else R.string.floating_start_button
+                    )
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(R.string.floating_size_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Slider(
+                    value = sizeScale,
+                    onValueChange = onSizeChange,
+                    valueRange = 0.6f..1.4f,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("floating_size_slider")
+                )
+                Text(
+                    text = "${(sizeScale * 100).toInt()}%",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(R.string.floating_opacity_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Slider(
+                    value = opacity,
+                    onValueChange = onOpacityChange,
+                    valueRange = 0.35f..1.0f,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("floating_opacity_slider")
+                )
+                Text(
+                    text = "${(opacity * 100).toInt()}%",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+    }
+}

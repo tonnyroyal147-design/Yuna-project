@@ -51,6 +51,7 @@ import com.example.model.YunaMode
 import com.example.model.YunaMotion
 import com.example.model.YunaOutfit
 import com.example.model.YunaRoom
+import com.example.model.YunaTouchZone
 import com.example.model.YunaUiState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -92,6 +93,7 @@ fun YunaScreen(
     onTapYuna: () -> Unit,
     onHeadPat: () -> Unit = onTapYuna,
     onBodyTap: () -> Unit = onTapYuna,
+    onTouchZone: ((YunaTouchZone) -> Unit)? = null,
     onDragChanged: (Boolean) -> Unit,
     onToggleSleep: () -> Unit,
     onToggleChatExpanded: () -> Unit,
@@ -203,13 +205,10 @@ fun YunaScreen(
     onCopyEmailDraft: (OutreachEmailDraft) -> Unit = {},
     onApproveEmailDraft: (OutreachEmailDraft) -> Unit = {},
     onDismissEmailDraft: () -> Unit = {},
-    onDeleteOutreachLead: (String) -> Unit = {}
+    onDeleteOutreachLead: (String) -> Unit = {},
+    onOverlaySizeChange: (Float) -> Unit = {},
+    onOverlayOpacityChange: (Float) -> Unit = {}
 ) {
-    if (state.isInPipMode) {
-        YunaPipView(state = state)
-        return
-    }
-
     val snackbarHostState = remember { SnackbarHostState() }
     val propPulse = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
@@ -283,6 +282,7 @@ fun YunaScreen(
                                 onTap = onTapYuna,
                                 onHeadPat = onHeadPat,
                                 onBodyTap = onBodyTap,
+                                onTouchZone = onTouchZone,
                                 onDragChanged = onDragChanged,
                                 isMusicDancing = state.danceToMusicEnabled && state.isMusicPlaying && !state.isSleeping,
                                 avatarScaleMultiplier = when (state.avatarScalePreset) {
@@ -313,7 +313,7 @@ fun YunaScreen(
                                 isListening = state.isListening,
                                 handsFreeMode = state.handsFreeMode,
                                 isSleeping = state.isSleeping,
-                                pipSupported = state.pipSupported,
+                                floatingOverlayActive = state.isFloatingOverlayActive,
                                 showMotionPanel = state.showMotionPanel,
                                 showFocusPanel = state.showFocusPanel,
                                 timerActive = state.focusTimer.isRunning,
@@ -403,6 +403,7 @@ fun YunaScreen(
                                 onTap = onTapYuna,
                                 onHeadPat = onHeadPat,
                                 onBodyTap = onBodyTap,
+                                onTouchZone = onTouchZone,
                                 onDragChanged = onDragChanged,
                                 isMusicDancing = state.danceToMusicEnabled && state.isMusicPlaying && !state.isSleeping,
                                 avatarScaleMultiplier = when (state.avatarScalePreset) {
@@ -435,7 +436,7 @@ fun YunaScreen(
                                 isListening = state.isListening,
                                 handsFreeMode = state.handsFreeMode,
                                 isSleeping = state.isSleeping,
-                                pipSupported = state.pipSupported,
+                                floatingOverlayActive = state.isFloatingOverlayActive,
                                 showMotionPanel = state.showMotionPanel,
                                 showFocusPanel = state.showFocusPanel,
                                 timerActive = state.focusTimer.isRunning,
@@ -622,6 +623,9 @@ fun YunaScreen(
             onToggleWakeWordLowBattery = onToggleWakeWordLowBattery,
             onImportVoskModel = onImportVoskModel,
             onOpenAppSettings = onOpenAppSettings,
+            onToggleFloatingOverlay = onPopOutClick,
+            onOverlaySizeChange = onOverlaySizeChange,
+            onOverlayOpacityChange = onOverlayOpacityChange,
             onClearChat = onClearChat,
             onForgetMe = onForgetMe
         )
@@ -765,64 +769,6 @@ private fun YunaTopBar(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-            }
-        }
-    }
-}
-
-/**
- * Compact Picture-in-Picture floating companion view.
- */
-@Composable
-private fun YunaPipView(state: YunaUiState) {
-    val label = when {
-        state.isListening -> stringResource(R.string.pip_listening)
-        state.isSpeaking -> stringResource(R.string.pip_talking)
-        state.aiState is AiResponseState.Thinking -> stringResource(R.string.pip_thinking)
-        state.isSharingScreen -> stringResource(R.string.pip_sharing)
-        state.isSleeping -> stringResource(R.string.pip_sleepy)
-        else -> stringResource(R.string.pip_idle)
-    }
-
-    Box(modifier = Modifier.fillMaxSize()) {
-        YunaPastelBackdrop()
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            ) {
-                YunaAvatar(
-                    expression = state.expression,
-                    outfit = state.selectedOutfit,
-                    isTalking = state.isSpeaking,
-                    isListening = state.isListening,
-                    isSharingScreen = state.isSharingScreen,
-                    isDragged = false,
-                    voiceVolume = state.vrmState.voiceVolume,
-                    lookTargetX = 0f,
-                    lookTargetY = 0f,
-                    liveMotionEnabled = state.autoWalkEnabled,
-                    reactionBurstId = state.reactionBurstId
-                )
-            }
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
-                )
             }
         }
     }

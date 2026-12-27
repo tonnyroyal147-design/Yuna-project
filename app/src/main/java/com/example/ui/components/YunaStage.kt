@@ -82,6 +82,8 @@ import com.example.model.YunaAccessory
 import com.example.model.YunaCompanionPose
 import com.example.model.YunaExpression
 import com.example.model.YunaOutfit
+import com.example.model.YunaTouchZone
+import com.example.model.detectYunaTouchZone
 import com.example.ui.theme.LocalYunaColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -199,6 +201,7 @@ fun YunaStage(
     compactAvatar: Boolean = false,
     onHeadPat: () -> Unit = onTap,
     onBodyTap: () -> Unit = onTap,
+    onTouchZone: ((YunaTouchZone) -> Unit)? = null,
     isMusicDancing: Boolean = false,
     avatarScaleMultiplier: Float = 1f,
     isHidden: Boolean = false,
@@ -546,7 +549,7 @@ fun YunaStage(
                                 }
                             )
                         }
-                        .pointerInput(avatarHPx) {
+                        .pointerInput(avatarWPx, avatarHPx) {
                             detectTapGestures(
                                 onLongPress = {
                                     showRadialMenu = true
@@ -556,21 +559,53 @@ fun YunaStage(
                                         showRadialMenu = false
                                         return@detectTapGestures
                                     }
-                                    val isHeadZone = localOffset.y <= avatarHPx * 0.34f
-                                    if (isHeadZone) {
+                                    val xFrac = if (avatarWPx > 0f) localOffset.x / avatarWPx else 0.5f
+                                    val yFrac = if (avatarHPx > 0f) localOffset.y / avatarHPx else 0.5f
+                                    val zone = detectYunaTouchZone(xFrac, yFrac)
+                                    if (onTouchZone != null) {
+                                        onTouchZone(zone)
+                                    } else if (zone == YunaTouchZone.HEAD) {
                                         onHeadPat()
-                                        scope.launch {
-                                            tempReactionPose = YunaCompanionPose.CHEERING
-                                            delay(1800L)
-                                            if (tempReactionPose == YunaCompanionPose.CHEERING) {
-                                                tempReactionPose = null
+                                    } else {
+                                        onBodyTap()
+                                    }
+                                    when (zone) {
+                                        YunaTouchZone.HEAD -> {
+                                            scope.launch {
+                                                tempReactionPose = YunaCompanionPose.CHEERING
+                                                delay(1800L)
+                                                if (tempReactionPose == YunaCompanionPose.CHEERING) {
+                                                    tempReactionPose = null
+                                                }
                                             }
                                         }
-                                    } else {
-                                        // Torso or legs tap: cute surprised expression + playful wiggle
-                                        tempReactionPose = null
-                                        wiggleBurstId += 1L
-                                        onBodyTap()
+                                        YunaTouchZone.ARMS -> {
+                                            scope.launch {
+                                                tempReactionPose = YunaCompanionPose.WAVING
+                                                delay(1800L)
+                                                if (tempReactionPose == YunaCompanionPose.WAVING) {
+                                                    tempReactionPose = null
+                                                }
+                                            }
+                                        }
+                                        YunaTouchZone.FACE -> {
+                                            tempReactionPose = null
+                                            wiggleBurstId += 1L
+                                        }
+                                        YunaTouchZone.TORSO -> {
+                                            tempReactionPose = null
+                                            wiggleBurstId += 1L
+                                        }
+                                        YunaTouchZone.LEGS -> {
+                                            tempReactionPose = YunaCompanionPose.WALKING
+                                            wiggleBurstId += 1L
+                                            scope.launch {
+                                                delay(1100L)
+                                                if (tempReactionPose == YunaCompanionPose.WALKING) {
+                                                    tempReactionPose = null
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             )

@@ -26,6 +26,27 @@ enum class YunaCompanionPose {
     DANGLING
 }
 
+enum class YunaTouchZone {
+    HEAD,
+    FACE,
+    ARMS,
+    TORSO,
+    LEGS
+}
+
+fun detectYunaTouchZone(xFraction: Float, yFraction: Float): YunaTouchZone {
+    val x = xFraction.coerceIn(0f, 1f)
+    val y = yFraction.coerceIn(0f, 1f)
+    return when {
+        y < 0.24f -> YunaTouchZone.HEAD
+        y < 0.37f && x in 0.24f..0.76f -> YunaTouchZone.FACE
+        y < 0.37f -> YunaTouchZone.HEAD
+        y < 0.64f && (x < 0.29f || x > 0.71f) -> YunaTouchZone.ARMS
+        y < 0.64f -> YunaTouchZone.TORSO
+        else -> YunaTouchZone.LEGS
+    }
+}
+
 enum class YunaAccessory(
     val id: String,
     @StringRes val labelRes: Int
@@ -339,8 +360,10 @@ data class YunaUiState(
     val partialTranscript: String = "",
     val isSharingScreen: Boolean = false,
     val hasScreenFrame: Boolean = false,
-    val isInPipMode: Boolean = false,
-    val pipSupported: Boolean = false,
+    val isFloatingOverlayActive: Boolean = false,
+    val isFloatingOverlayHidden: Boolean = false,
+    val overlaySizeScale: Float = 1.0f,
+    val overlayOpacity: Float = 1.0f,
     val chatExpanded: Boolean = true,
     val chatPanelFraction: Float = 0.40f,
     val showSettings: Boolean = false,
