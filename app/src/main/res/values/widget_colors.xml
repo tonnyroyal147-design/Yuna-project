@@ -1,0 +1,12 @@
+<resources>
+    <color name="widget_bg">#FFFFF8FE</color>
+    <color name="widget_border">#FFDCCCF5</color>
+    <color name="widget_text_primary">#FF2E2244</color>
+    <color name="widget_text_secondary">#FF6A5C82</color>
+    <color name="widget_avatar_bg">#FF2A2545</color>
+    <color name="widget_mode_bg">#FFEFE5FF</color>
+    <color name="widget_chip_chat">#FFFFD9EA</color>
+    <color name="widget_chip_voice">#FFD5F7EA</color>
+    <color name="widget_chip_sleep">#FFEFE5FF</color>
+    <color name="widget_chip_text">#FF34244C</color>
+</resources>

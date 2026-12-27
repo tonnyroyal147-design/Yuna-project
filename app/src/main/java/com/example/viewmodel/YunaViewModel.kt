@@ -1,0 +1,2796 @@
+package com.example.viewmodel
+
+import android.app.AlarmManager
+import android.app.Application
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.net.Uri
+import android.os.Build
+import android.provider.OpenableColumns
+import android.util.Base64
+import android.util.Log
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.AiKeyStore
+import com.example.data.AiProviderClient
+import com.example.data.WeatherBriefingClient
+import com.example.data.YunaAiRepository
+import com.example.data.YunaPreferencesRepository
+import com.example.game.ActiveGameState
+import com.example.game.YunaGameType
+import com.example.game.YunaMiniGames
+import com.example.model.AiFeatureCapability
+import com.example.model.AiModelsState
+import com.example.model.AiProvider
+import com.example.model.AiProviderCapabilities
+import com.example.model.AiProviderConfig
+import com.example.model.AiResponseState
+import com.example.model.AiTaskSlot
+import com.example.model.AiUrlValidator
+import com.example.model.ChatMessage
+import com.example.model.DailyMood
+import com.example.model.DailyTask
+import com.example.model.LeadStage
+import com.example.model.MorningBriefingFormatter
+import com.example.model.OutreachEmailDraft
+import com.example.model.OutreachEmailDrafter
+import com.example.model.OutreachLead
+import com.example.model.PendingGeminiFallbackPrompt
+import com.example.model.FocusPhase
+import com.example.model.FocusTimerState
+import com.example.model.GameStats
+import com.example.model.MemoryKind
+import com.example.model.MemorySuggestion
+import com.example.model.MessageSender
+import com.example.model.MoodCheckInState
+import com.example.model.MoodEntry
+import com.example.model.VrmBridgeCommand
+import com.example.model.WeatherSnapshot
+import com.example.model.YunaAccessory
+import com.example.model.YunaExpression
+import com.example.model.YunaMemory
+import com.example.model.YunaMode
+import com.example.model.YunaMotion
+import com.example.model.YunaOutfit
+import com.example.model.YunaReminder
+import com.example.model.YunaRoom
+import com.example.model.YunaUiState
+import com.example.service.ScreenCaptureService
+import com.example.service.ScreenFrameHolder
+import com.example.service.VoiceAssistantManager
+import com.example.service.WakeWordService
+import com.example.service.YunaFolderSyncManager
+import com.example.service.YunaReminderReceiver
+import com.example.voice.YunaVoiceCommand
+import com.example.voice.YunaVoiceCommands
+import com.example.wake.VoskWakeWordEngine
+import com.example.wake.WakeWordRuntimeStatus
+import com.example.wake.WakeWordStateHolder
+import com.example.widget.YunaWidgetProvider
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicLong
+
+class YunaViewModel(application: Application) : AndroidViewModel(application) {
+
+    companion object {
+        private const val TAG = "YunaViewModel"
+        const val IDLE_LEAN_WAVE_TIMEOUT_MS = 120_000L // 2 minutes
+        const val INACTIVITY_SLEEP_TIMEOUT_MS = 180_000L // 3 minutes
+        const val SPEECH_BUBBLE_TIMEOUT_MS = 5_000L // 5 seconds
+    }
+
+    private val prefsRepo = YunaPreferencesRepository(application)
+    private val aiRepo = YunaAiRepository()
+    private val aiKeyStore by lazy { AiKeyStore(getApplication()) }
+    private val aiProviderClient = AiProviderClient()
+    private val weatherClient = WeatherBriefingClient()
+    private val folderSync = YunaFolderSyncManager(application)
+
+    private val _uiState = MutableStateFlow(
+        YunaUiState(
+            pipSupported = application.packageManager.hasSystemFeature(
+                PackageManager.FEATURE_PICTURE_IN_PICTURE
+            )
+        )
+    )
+    val uiState: StateFlow<YunaUiState> = _uiState.asStateFlow()
+
+    private var expressionResetJob: Job? = null
+    private var idleLeanJob: Job? = null
+    private var inactivitySleepJob: Job? = null
+    private var speechBubbleHideJob: Job? = null
+    private var activeAiJob: Job? = null
+    private var focusTimerJob: Job? = null
+    private var autoRelistenJob: Job? = null
+    private var activeSpeechExpression: YunaExpression = YunaExpression.TALKING
+    private val commandSeq = AtomicLong(1L)
+    internal var idleLeanTimeoutMs: Long = IDLE_LEAN_WAVE_TIMEOUT_MS
+    internal var inactivityTimeoutMs: Long = INACTIVITY_SLEEP_TIMEOUT_MS
+    internal var speechBubbleTimeoutMs: Long = SPEECH_BUBBLE_TIMEOUT_MS
+
+    private val tapLines = listOf(
+        "Hehe, hi! Need a hand?",
+        "Boop! I'm right here~",
+        "Ooh, sparkly tap! What's next?",
+        "Ready when you are!",
+        "Yay, attention! Tell me a quest~"
+    )
+
+    private val headPatLines = listOf(
+        "Hehe, thanks for the head pat~",
+        "Aww, that feels cozy! You're the best buddy.",
+        "Pat pat! Ready to help with whatever you need!",
+        "Yay~ instant smile boost!",
+        "Hehe, gentle pats make my day brighter!"
+    )
+
+    private val bodyWiggleLines = listOf(
+        "Eep! That tickles~",
+        "Whoa! Surprise poke!",
+        "Hehe, hey! You startled me~",
+        "Boop! Caught me off guard!",
+        "Wiggle alert! Ready to help though!"
+    )
+
+    private val voiceManager = VoiceAssistantManager(
+        context = application,
+        onListeningChanged = { listening ->
+            if (listening) {
+                recordUserActivity(wakeIfSleeping = true)
+            } else {
+                scheduleInactivitySleep()
+            }
+            _uiState.update { state ->
+                val expr = when {
+                    listening -> YunaExpression.SURPRISED
+                    state.isSleeping -> YunaExpression.SLEEPY
+                    state.aiState is AiResponseState.Thinking -> YunaExpression.THINKING
+                    else -> YunaExpression.IDLE
+                }
+                state.copy(
+                    isListening = listening,
+                    expression = expr,
+                    speechBubble = if (listening) "I'm listening~" else state.speechBubble
+                )
+            }
+            if (listening) scheduleSpeechBubbleHide()
+        },
+        onPartialTranscript = { partial ->
+            if (partial.isNotBlank()) recordUserActivity(wakeIfSleeping = true)
+            _uiState.update { it.copy(partialTranscript = partial) }
+        },
+        onFinalTranscript = { spoken ->
+            sendMessage(spoken, fromVoice = true)
+        },
+        onSpeakingChanged = { speaking ->
+            _uiState.update { state ->
+                val expr = when {
+                    speaking -> activeSpeechExpression
+                    state.isSleeping -> YunaExpression.SLEEPY
+                    state.aiState is AiResponseState.Thinking -> YunaExpression.THINKING
+                    else -> YunaExpression.IDLE
+                }
+                state.copy(isSpeaking = speaking, expression = expr)
+            }
+            if (!speaking) {
+                scheduleInactivitySleep()
+                maybeScheduleHandsFreeRelisten()
+            }
+        },
+        onVoiceVolumeChanged = { volume ->
+            _uiState.update { state ->
+                state.copy(vrmState = state.vrmState.copy(voiceVolume = volume.coerceIn(0f, 1f)))
+            }
+        },
+        onVoiceError = { err ->
+            autoRelistenJob?.cancel()
+            val wasHandsFree = _uiState.value.handsFreeMode
+            if (wasHandsFree) {
+                _uiState.update { it.copy(handsFreeMode = false) }
+                viewModelScope.launch { prefsRepo.saveHandsFreeMode(false) }
+                showSnack("$err Hands-free paused.")
+            } else {
+                showSnack(err)
+            }
+            _uiState.update { state ->
+                state.copy(
+                    isListening = false,
+                    partialTranscript = "",
+                    expression = if (state.isSleeping) YunaExpression.SLEEPY else YunaExpression.IDLE,
+                    vrmState = state.vrmState.copy(voiceVolume = 0f)
+                )
+            }
+        }
+    )
+
+    init {
+        viewModelScope.launch {
+            val saved = prefsRepo.storedData.first()
+            val welcomeBubble = if (saved.memory.userName.isNotBlank()) {
+                "Hi ${saved.memory.userName}! Ready to hang out?"
+            } else {
+                "Hi hi! I'm Yuna~ Tap me or say hello!"
+            }
+            val initialMessages = saved.messages.ifEmpty {
+                val greetingText = if (saved.memory.userName.isNotBlank()) {
+                    "Hi ${saved.memory.userName}! Missed you~ What are we working on today?"
+                } else {
+                    "Hi hi! I'm Yuna~ I can help with games, study, work, coding, writing, or just chat!"
+                }
+                listOf(ChatMessage(sender = MessageSender.YUNA, text = greetingText))
+            }
+            voiceManager.setVoiceCutenessOffset(saved.voiceCutenessOffset)
+            val todayKey = todayDayKey()
+            val syncedMood = saved.moodCheckIn.copy(
+                todayDayKey = todayKey,
+                todayMood = if (saved.moodCheckIn.lastCheckInDay == todayKey) {
+                    DailyMood.fromId(
+                        saved.moodCheckIn.recentEntries.lastOrNull { it.dayKey == todayKey }?.moodId
+                    )
+                } else null,
+                streakDays = computeActiveStreak(saved.moodCheckIn.lastCheckInDay, saved.moodCheckIn.streakDays)
+            )
+            val syncedAiModels = saved.aiModels.copy(
+                configs = AiProvider.entries.associateWith { provider ->
+                    saved.aiModels.configFor(provider).copy(
+                        hasSavedKey = hasSavedKeySafe(provider)
+                    )
+                }
+            )
+            _uiState.update {
+                it.copy(
+                    memory = saved.memory,
+                    selectedMode = saved.selectedMode,
+                    selectedOutfit = saved.selectedOutfit,
+                    selectedRoom = saved.selectedRoom,
+                    isDarkMode = saved.isDarkMode,
+                    autoWalkEnabled = saved.autoWalkEnabled,
+                    danceToMusicEnabled = saved.danceToMusicEnabled,
+                    chibiModeEnabled = saved.chibiModeEnabled,
+                    nightGlowEnabled = saved.nightGlowEnabled,
+                    pillowEnabled = saved.pillowEnabled,
+                    selectedAccessory = saved.selectedAccessory,
+                    voiceRepliesEnabled = saved.voiceRepliesEnabled,
+                    handsFreeMode = saved.handsFreeMode,
+                    voiceCutenessOffset = saved.voiceCutenessOffset,
+                    syncFolderUri = saved.syncFolderUri,
+                    syncFolderName = saved.syncFolderName,
+                    messages = initialMessages,
+                    gameStats = saved.gameStats,
+                    moodCheckIn = syncedMood,
+                    reminders = saved.reminders,
+                    avatarScalePreset = saved.avatarScalePreset,
+                    aiModels = syncedAiModels,
+                    wakeWordEnabled = saved.wakeWordEnabled,
+                    wakeWordSensitivity = saved.wakeWordSensitivity,
+                    wakeWordPauseLowBattery = saved.wakeWordPauseLowBattery,
+                    voskModelInstalled = runCatching { VoskWakeWordEngine.isModelInstalled(getApplication()) }.getOrDefault(false),
+                    outreachLeads = saved.outreachLeads,
+                    dailyTasks = saved.dailyTasks,
+                    briefingCity = saved.briefingCity,
+                    weatherSnapshot = WeatherSnapshot(cityLabel = saved.briefingCity),
+                    speechBubble = welcomeBubble
+                )
+            }
+            val app = getApplication<Application>()
+            YunaWidgetProvider.syncFromApp(
+                context = app,
+                userName = saved.memory.userName,
+                modeLabel = app.getString(saved.selectedMode.labelRes)
+            )
+            scheduleInactivitySleep()
+            scheduleSpeechBubbleHide()
+        }
+
+        // Observe ScreenFrameHolder live state
+        viewModelScope.launch {
+            ScreenFrameHolder.isSharing.collect { sharing ->
+                val justStarted = sharing && !_uiState.value.isSharingScreen
+                _uiState.update { state ->
+                    state.copy(
+                        isSharingScreen = sharing,
+                        speechBubble = if (sharing && !state.isSharingScreen) {
+                            "Ooh, I can see your screen! Ask me for tips~"
+                        } else {
+                            state.speechBubble
+                        }
+                    )
+                }
+                if (justStarted) scheduleSpeechBubbleHide()
+            }
+        }
+        viewModelScope.launch {
+            ScreenFrameHolder.hasFrame.collect { hasFrame ->
+                _uiState.update { it.copy(hasScreenFrame = hasFrame) }
+            }
+        }
+        // Lightweight zero-permission music playback check for gentle dance reaction
+        viewModelScope.launch {
+            val audioManager = getApplication<Application>()
+                .getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            while (true) {
+                val active = runCatching { audioManager?.isMusicActive == true }.getOrDefault(false)
+                if (active != _uiState.value.isMusicPlaying) {
+                    _uiState.update { it.copy(isMusicPlaying = active) }
+                }
+                delay(1500L)
+            }
+        }
+        // Lightweight foreground check for due spoken reminders and alarms
+        viewModelScope.launch {
+            while (true) {
+                checkDueReminders(System.currentTimeMillis())
+                delay(1000L)
+            }
+        }
+        // Observe live wake-word service status & Stop notification action
+        viewModelScope.launch {
+            WakeWordStateHolder.status.collect { status ->
+                _uiState.update { it.copy(wakeWordStatus = status) }
+            }
+        }
+        viewModelScope.launch {
+            WakeWordStateHolder.stopRequestedByNotif.collect { stamp ->
+                if (stamp > 0L && _uiState.value.wakeWordEnabled) {
+                    _uiState.update {
+                        it.copy(
+                            wakeWordEnabled = false,
+                            wakeWordStatus = WakeWordRuntimeStatus.OFF
+                        )
+                    }
+                    prefsRepo.saveWakeWordEnabled(false)
+                }
+            }
+        }
+    }
+
+    fun sendMessage(
+        rawText: String,
+        includeScreenHint: Boolean = false,
+        forceGemini: Boolean = false,
+        fromVoice: Boolean = false
+    ) {
+        val text = rawText.trim()
+        if (text.isBlank()) return
+
+        recordUserActivity(wakeIfSleeping = true)
+        activeAiJob?.cancel()
+        voiceManager.stopSpeaking()
+
+        val stateBefore = _uiState.value
+
+        // Handle short local voice / typed commands immediately without hitting the network
+        val localCommand = YunaVoiceCommands.parse(text)
+        if (localCommand != null) {
+            handleLocalCommand(localCommand, text)
+            return
+        }
+
+        val screenBitmap = if (stateBefore.isSharingScreen) {
+            ScreenFrameHolder.getLatestFrameCopy()
+        } else null
+
+        val taskSlot = resolveTaskSlot(stateBefore.selectedMode, text)
+        val activeProvider = if (forceGemini) {
+            AiProvider.GEMINI
+        } else if (taskSlot == AiTaskSlot.HARD_TASKS) {
+            stateBefore.aiModels.hardProvider
+        } else {
+            stateBefore.aiModels.quickProvider
+        }
+        val activeModel = stateBefore.aiModels.effectiveModel(taskSlot)
+        val requestedCaps = detectRequestedCapabilities(
+            text = text,
+            hasImage = screenBitmap != null || (includeScreenHint && stateBefore.isSharingScreen),
+            fromVoice = fromVoice
+        )
+
+        if (!forceGemini && activeProvider != AiProvider.GEMINI && requestedCaps.isNotEmpty()) {
+            val unsupported = AiProviderCapabilities.unsupportedFor(
+                provider = activeProvider,
+                modelId = activeModel,
+                requested = requestedCaps
+            )
+            if (unsupported.isNotEmpty()) {
+                screenBitmap?.recycle()
+                _uiState.update {
+                    it.copy(
+                        pendingGeminiOffer = PendingGeminiFallbackPrompt(
+                            unsupportedFeatures = unsupported,
+                            provider = activeProvider,
+                            modelName = activeModel,
+                            pendingUserMessage = text,
+                            pendingIncludeScreenHint = includeScreenHint,
+                            isVoiceRequest = fromVoice
+                        )
+                    )
+                }
+                return
+            }
+        }
+
+        val userMsg = ChatMessage(
+            sender = MessageSender.USER,
+            text = text,
+            hasScreenAttachment = screenBitmap != null || (includeScreenHint && stateBefore.isSharingScreen)
+        )
+        val historySnapshot = stateBefore.messages
+        val updatedMessages = historySnapshot + userMsg
+
+        // Keep bubble visible while thinking; do NOT schedule sleep during generation
+        inactivitySleepJob?.cancel()
+        speechBubbleHideJob?.cancel()
+
+        _uiState.update {
+            it.copy(
+                isSleeping = false,
+                messages = updatedMessages,
+                aiState = AiResponseState.Thinking,
+                expression = YunaExpression.THINKING,
+                speechBubble = if (screenBitmap != null) "Let me peek at your screen…" else "Hmm, thinking…"
+            )
+        }
+
+        val useBuiltInGemini = forceGemini || (activeProvider == AiProvider.GEMINI && !hasSavedKeySafe(AiProvider.GEMINI))
+        activeAiJob = viewModelScope.launch {
+            try {
+                val rawReply = if (useBuiltInGemini) {
+                    aiRepo.streamReply(
+                        history = historySnapshot,
+                        userMessage = text,
+                        mode = stateBefore.selectedMode,
+                        memory = stateBefore.memory,
+                        screenFrame = screenBitmap,
+                        onPartial = { partial ->
+                            if (partial.isNotBlank()) {
+                                _uiState.update { current ->
+                                    current.copy(
+                                        aiState = AiResponseState.Streaming(partial),
+                                        expression = YunaExpression.TALKING,
+                                        speechBubble = shortenBubble(partial)
+                                    )
+                                }
+                            }
+                        }
+                    )
+                } else {
+                    val key = runCatching { aiKeyStore.getKey(activeProvider) }.getOrNull().orEmpty()
+                    if (key.isBlank()) {
+                        throw IllegalStateException("No API key saved for ${getApplication<Application>().getString(activeProvider.labelRes)}. Open Settings → AI Models to add one.")
+                    }
+                    val baseUrl = stateBefore.aiModels.effectiveBaseUrl(activeProvider)
+                    aiProviderClient.generateReply(
+                        provider = activeProvider,
+                        rawBaseUrl = baseUrl,
+                        modelName = activeModel,
+                        apiKey = key,
+                        mode = stateBefore.selectedMode,
+                        memory = stateBefore.memory,
+                        history = historySnapshot,
+                        userMessage = text,
+                        screenFrame = screenBitmap
+                    )
+                }
+                val parsed = aiRepo.parseReplyTags(rawReply)
+                val reply = parsed.cleanText
+                if (reply.isBlank()) {
+                    throw IllegalStateException("Yuna returned an empty reply.")
+                }
+
+                val yunaMsg = ChatMessage(sender = MessageSender.YUNA, text = reply)
+                val finalList = updatedMessages + yunaMsg
+                val detectedExpr = parsed.mood ?: detectReplyExpression(reply, stateBefore.selectedMode)
+                activeSpeechExpression = detectedExpr
+
+                // Filter out suggestions already saved or already queued for review
+                val freshSuggestions = parsed.memorySuggestions.filter { cand ->
+                    val alreadySaved = when (cand.kind) {
+                        MemoryKind.NAME -> stateBefore.memory.userName.equals(cand.value, ignoreCase = true)
+                        MemoryKind.PREFERENCE -> stateBefore.memory.preferences.contains(cand.value, ignoreCase = true)
+                    }
+                    val alreadyQueued = _uiState.value.pendingMemories.any {
+                        it.kind == cand.kind && it.value.equals(cand.value, ignoreCase = true)
+                    }
+                    !alreadySaved && !alreadyQueued
+                }
+
+                _uiState.update {
+                    it.copy(
+                        messages = finalList,
+                        aiState = AiResponseState.Idle,
+                        expression = detectedExpr,
+                        speechBubble = shortenBubble(reply),
+                        pendingMemories = (it.pendingMemories + freshSuggestions).take(6)
+                    )
+                }
+                scheduleSpeechBubbleHide()
+                scheduleInactivitySleep()
+                prefsRepo.saveMessages(finalList)
+                autoSyncFolderIfLinked()
+
+                if (_uiState.value.voiceRepliesEnabled) {
+                    voiceManager.speak(reply, detectedExpr)
+                } else {
+                    scheduleExpressionReset(2600L)
+                }
+            } catch (timeout: TimeoutCancellationException) {
+                Log.e(TAG, "AI reply timed out", timeout)
+                val errorText = "Oops, that took too long! Check your connection and try again."
+                pushErrorMessage(updatedMessages, errorText)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (e: Exception) {
+                Log.e(TAG, "AI reply failed", e)
+                val errorText = e.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: "Couldn't reach Gemini right now. Please try again."
+                pushErrorMessage(updatedMessages, errorText)
+            } finally {
+                screenBitmap?.recycle()
+            }
+        }
+    }
+
+    private fun pushErrorMessage(baseList: List<ChatMessage>, errorText: String) {
+        val errMsg = ChatMessage(
+            sender = MessageSender.YUNA,
+            text = errorText,
+            isError = true
+        )
+        _uiState.update {
+            it.copy(
+                messages = baseList + errMsg,
+                aiState = AiResponseState.Error(errorText),
+                expression = YunaExpression.SURPRISED,
+                speechBubble = "Oops! Hit a little snag…"
+            )
+        }
+        scheduleSpeechBubbleHide()
+        scheduleInactivitySleep()
+        scheduleExpressionReset(3200L)
+    }
+
+    fun askAboutScreen() {
+        if (!_uiState.value.isSharingScreen) {
+            showSnack("Tap Share screen first so Yuna can see!")
+            return
+        }
+        val prompt = when (_uiState.value.selectedMode) {
+            YunaMode.GAMING -> "Give me a quick tip or observation about what's happening on my screen right now."
+            YunaMode.STUDY -> "Help me understand or summarize what's on my screen right now."
+            YunaMode.WORK -> "Spot anything useful or suggest a quick next step for what's on my screen."
+            YunaMode.CHAT -> "What do you see on my screen? Give a playful, helpful comment!"
+        }
+        sendMessage(prompt, includeScreenHint = true)
+    }
+
+    fun selectMode(mode: YunaMode) {
+        recordUserActivity(wakeIfSleeping = true)
+        _uiState.update {
+            it.copy(
+                selectedMode = mode,
+                isSleeping = false,
+                expression = YunaExpression.HAPPY,
+                speechBubble = mode.greetingLine
+            )
+        }
+        scheduleSpeechBubbleHide()
+        viewModelScope.launch { prefsRepo.saveMode(mode) }
+        val app = getApplication<Application>()
+        YunaWidgetProvider.syncFromApp(
+            context = app,
+            modeLabel = app.getString(mode.labelRes)
+        )
+        scheduleExpressionReset(2400L)
+    }
+
+    fun selectOutfit(outfit: YunaOutfit) {
+        recordUserActivity(wakeIfSleeping = true)
+        if (_uiState.value.selectedOutfit == outfit) return
+        _uiState.update { state ->
+            state.copy(
+                selectedOutfit = outfit,
+                isSleeping = false,
+                expression = YunaExpression.HAPPY,
+                speechBubble = outfit.reactionLine,
+                reactionBurstId = System.currentTimeMillis()
+            )
+        }
+        scheduleSpeechBubbleHide()
+        viewModelScope.launch { prefsRepo.saveOutfit(outfit) }
+        autoSyncFolderIfLinked()
+        val label = getApplication<Application>().getString(outfit.labelRes)
+        val note = if (_uiState.value.vrmState.useVrmMode) {
+            "Switched 2D outfit to $label (switch off 3D VRM mode to view)."
+        } else {
+            "Outfit changed to $label!"
+        }
+        showSnack(note)
+        scheduleExpressionReset(2400L)
+    }
+
+    fun cycleOutfit() {
+        val list = YunaOutfit.entries
+        val next = list[(list.indexOf(_uiState.value.selectedOutfit) + 1) % list.size]
+        selectOutfit(next)
+    }
+
+    fun selectRoom(room: YunaRoom) {
+        if (_uiState.value.selectedRoom == room) return
+        _uiState.update { it.copy(selectedRoom = room) }
+        viewModelScope.launch { prefsRepo.saveRoom(room) }
+        autoSyncFolderIfLinked()
+        val label = getApplication<Application>().getString(room.labelRes)
+        showSnack("Room set to $label")
+    }
+
+    fun cycleRoom() {
+        val list = YunaRoom.entries
+        val next = list[(list.indexOf(_uiState.value.selectedRoom) + 1) % list.size]
+        selectRoom(next)
+    }
+
+    fun setVoiceCutenessOffset(offset: Float) {
+        val clamped = offset.coerceIn(-0.14f, 0.22f)
+        voiceManager.setVoiceCutenessOffset(clamped)
+        _uiState.update { it.copy(voiceCutenessOffset = clamped) }
+        viewModelScope.launch { prefsRepo.saveVoiceCuteness(clamped) }
+    }
+
+    fun previewVoiceExpression(expression: YunaExpression) {
+        activeSpeechExpression = expression
+        _uiState.update {
+            it.copy(
+                isSleeping = expression == YunaExpression.SLEEPY,
+                expression = expression,
+                speechBubble = when (expression) {
+                    YunaExpression.HAPPY -> "Yay! I'm so excited to hang out!"
+                    YunaExpression.THINKING -> "Hmm, let me think for a second…"
+                    YunaExpression.SLEEPY -> "Yawn… getting cozy and sleepy~"
+                    YunaExpression.SURPRISED -> "Whoa! That was awesome!"
+                    else -> "Hi hi! I'm Yuna~"
+                }
+            )
+        }
+        voiceManager.previewExpressionVoice(expression)
+        scheduleSpeechBubbleHide()
+        if (expression != YunaExpression.SLEEPY) {
+            scheduleExpressionReset(2800L)
+        }
+    }
+
+    fun approveMemorySuggestion(suggestionId: String) {
+        val current = _uiState.value
+        val item = current.pendingMemories.firstOrNull { it.id == suggestionId } ?: return
+        val updatedMemory = when (item.kind) {
+            MemoryKind.NAME -> current.memory.copy(userName = item.value)
+            MemoryKind.PREFERENCE -> {
+                val merged = if (current.memory.preferences.isBlank()) {
+                    item.value
+                } else {
+                    "${current.memory.preferences.trimEnd(',', ' ')}, ${item.value}"
+                }
+                current.memory.copy(preferences = merged)
+            }
+        }
+        _uiState.update {
+            it.copy(
+                memory = updatedMemory,
+                pendingMemories = it.pendingMemories.filterNot { m -> m.id == suggestionId },
+                expression = YunaExpression.HAPPY,
+                speechBubble = "Got it! I'll remember that~"
+            )
+        }
+        viewModelScope.launch { prefsRepo.saveMemory(updatedMemory) }
+        autoSyncFolderIfLinked()
+        if (item.kind == MemoryKind.NAME) {
+            YunaWidgetProvider.syncFromApp(
+                context = getApplication(),
+                userName = updatedMemory.userName,
+                mood = YunaWidgetProvider.MOOD_HAPPY
+            )
+        }
+        showSnack("Saved to Yuna's memory!")
+        scheduleSpeechBubbleHide()
+        scheduleExpressionReset(2200L)
+    }
+
+    fun dismissMemorySuggestion(suggestionId: String) {
+        _uiState.update {
+            it.copy(pendingMemories = it.pendingMemories.filterNot { m -> m.id == suggestionId })
+        }
+    }
+
+    fun toggleFocusPanel() {
+        _uiState.update {
+            it.copy(
+                showFocusPanel = !it.showFocusPanel,
+                showMotionPanel = if (!it.showFocusPanel) false else it.showMotionPanel
+            )
+        }
+    }
+
+    fun closeFocusPanel() {
+        _uiState.update { it.copy(showFocusPanel = false) }
+    }
+
+    fun selectFocusMinutes(minutes: Int, phase: FocusPhase) {
+        focusTimerJob?.cancel()
+        val secs = minutes * 60
+        _uiState.update {
+            it.copy(
+                focusTimer = it.focusTimer.copy(
+                    isRunning = false,
+                    isPaused = false,
+                    phase = phase,
+                    selectedMinutes = if (phase == FocusPhase.FOCUS) minutes else it.focusTimer.selectedMinutes,
+                    totalSeconds = secs,
+                    remainingSeconds = secs
+                )
+            )
+        }
+    }
+
+    fun toggleFocusStartPause() {
+        val current = _uiState.value.focusTimer
+        if (current.isRunning) {
+            focusTimerJob?.cancel()
+            _uiState.update {
+                it.copy(focusTimer = current.copy(isRunning = false, isPaused = true))
+            }
+            return
+        }
+        val startSecs = if (current.remainingSeconds <= 0) current.totalSeconds else current.remainingSeconds
+        _uiState.update {
+            it.copy(
+                focusTimer = current.copy(
+                    isRunning = true,
+                    isPaused = false,
+                    remainingSeconds = startSecs
+                ),
+                expression = if (current.phase == FocusPhase.BREAK) YunaExpression.HAPPY else YunaExpression.THINKING,
+                speechBubble = if (current.phase == FocusPhase.BREAK) {
+                    "Stretch, sip water, and rest your eyes~"
+                } else {
+                    "Cozy focus time on! I'm right here with you."
+                }
+            )
+        }
+        scheduleSpeechBubbleHide()
+        startFocusTicker()
+    }
+
+    fun resetFocusTimer() {
+        focusTimerJob?.cancel()
+        val current = _uiState.value.focusTimer
+        val resetSecs = if (current.phase == FocusPhase.BREAK) 5 * 60 else current.selectedMinutes * 60
+        _uiState.update {
+            it.copy(
+                focusTimer = current.copy(
+                    isRunning = false,
+                    isPaused = false,
+                    totalSeconds = resetSecs,
+                    remainingSeconds = resetSecs
+                )
+            )
+        }
+    }
+
+    private fun startFocusTicker() {
+        focusTimerJob?.cancel()
+        focusTimerJob = viewModelScope.launch {
+            while (true) {
+                delay(1000L)
+                val timer = _uiState.value.focusTimer
+                if (!timer.isRunning) break
+                val next = timer.remainingSeconds - 1
+                if (next <= 0) {
+                    val finishedFocus = timer.phase == FocusPhase.FOCUS
+                    val nextPhase = if (finishedFocus) FocusPhase.BREAK else FocusPhase.FOCUS
+                    val nextTotal = if (finishedFocus) 5 * 60 else timer.selectedMinutes * 60
+                    val doneCount = if (finishedFocus) timer.completedSessions + 1 else timer.completedSessions
+                    val line = if (finishedFocus) {
+                        "Yay, session done! Time for a cozy 5-minute break~"
+                    } else {
+                        "Break's up! Ready for another cozy round?"
+                    }
+                    activeSpeechExpression = if (finishedFocus) YunaExpression.HAPPY else YunaExpression.TALKING
+                    _uiState.update {
+                        it.copy(
+                            focusTimer = FocusTimerState(
+                                isRunning = false,
+                                isPaused = false,
+                                phase = nextPhase,
+                                selectedMinutes = timer.selectedMinutes,
+                                totalSeconds = nextTotal,
+                                remainingSeconds = nextTotal,
+                                completedSessions = doneCount
+                            ),
+                            expression = YunaExpression.HAPPY,
+                            speechBubble = line,
+                            reactionBurstId = System.currentTimeMillis()
+                        )
+                    }
+                    if (_uiState.value.voiceRepliesEnabled) {
+                        voiceManager.speak(line, YunaExpression.HAPPY)
+                    } else {
+                        scheduleExpressionReset(3200L)
+                    }
+                    scheduleSpeechBubbleHide()
+                    showSnack(line)
+                    break
+                } else {
+                    _uiState.update { it.copy(focusTimer = timer.copy(remainingSeconds = next)) }
+                }
+            }
+        }
+    }
+
+    fun onStagePropTapped() {
+        val state = _uiState.value
+        val effectiveRoom = if (state.selectedRoom == YunaRoom.AUTO) {
+            when (state.selectedMode) {
+                YunaMode.GAMING -> YunaRoom.GAMING_DESK
+                YunaMode.STUDY -> YunaRoom.STUDY_CAFE
+                YunaMode.WORK -> YunaRoom.WORK_STUDIO
+                YunaMode.CHAT -> YunaRoom.STARLIGHT_LOUNGE
+            }
+        } else {
+            state.selectedRoom
+        }
+        val (expr, line) = when (effectiveRoom) {
+            YunaRoom.GAMING_DESK -> YunaExpression.SURPRISED to "RGB glow up! Ready to clutch the next match?"
+            YunaRoom.STUDY_CAFE -> YunaExpression.HAPPY to "Sip sip~ Warm tea makes studying way cozier!"
+            YunaRoom.WORK_STUDIO -> YunaExpression.THINKING to "Tip: tiny focus blocks beat marathon grinding!"
+            else -> YunaExpression.HAPPY to "Make a wish on the star lantern~"
+        }
+        _uiState.update {
+            it.copy(
+                expression = expr,
+                speechBubble = line,
+                reactionBurstId = System.currentTimeMillis()
+            )
+        }
+        scheduleSpeechBubbleHide()
+        scheduleExpressionReset(2400L)
+    }
+
+    fun connectSyncFolder(treeUri: Uri) {
+        folderSync.persistFolderAccess(treeUri)
+        val name = folderSync.getDisplayFolderName(treeUri)
+        val uriStr = treeUri.toString()
+        _uiState.update {
+            it.copy(
+                syncFolderUri = uriStr,
+                syncFolderName = name
+            )
+        }
+        viewModelScope.launch {
+            prefsRepo.saveSyncFolder(uriStr, name)
+            syncFolderNow()
+        }
+    }
+
+    fun syncFolderNow() {
+        val state = _uiState.value
+        val uriStr = state.syncFolderUri ?: run {
+            showSnack("Choose a phone folder first.")
+            return
+        }
+        viewModelScope.launch {
+            val ok = folderSync.syncToFolder(
+                treeUri = Uri.parse(uriStr),
+                memory = state.memory,
+                messages = state.messages,
+                mode = state.selectedMode,
+                outfit = state.selectedOutfit,
+                room = state.selectedRoom
+            )
+            if (ok) {
+                val stamp = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
+                _uiState.update { it.copy(lastSyncLabel = "Synced at $stamp") }
+                showSnack("Saved memory & chats to ${state.syncFolderName ?: "folder"}!")
+            } else {
+                showSnack("Could not write to folder. Try picking it again.")
+            }
+        }
+    }
+
+    fun restoreFromFolder() {
+        val state = _uiState.value
+        val uriStr = state.syncFolderUri ?: run {
+            showSnack("Choose a phone folder first.")
+            return
+        }
+        viewModelScope.launch {
+            val restored = folderSync.restoreFromFolder(Uri.parse(uriStr))
+            if (restored == null) {
+                showSnack("No Yuna backup files found in that folder yet.")
+                return@launch
+            }
+            val nextMem = restored.memory ?: state.memory
+            val nextMsgs = restored.messages?.takeIf { it.isNotEmpty() } ?: state.messages
+            val nextMode = restored.selectedMode ?: state.selectedMode
+            val nextOutfit = restored.selectedOutfit ?: state.selectedOutfit
+            val nextRoom = restored.selectedRoom ?: state.selectedRoom
+
+            prefsRepo.saveMemory(nextMem)
+            prefsRepo.saveMessages(nextMsgs)
+            prefsRepo.saveMode(nextMode)
+            prefsRepo.saveOutfit(nextOutfit)
+            prefsRepo.saveRoom(nextRoom)
+
+            _uiState.update {
+                it.copy(
+                    memory = nextMem,
+                    messages = nextMsgs,
+                    selectedMode = nextMode,
+                    selectedOutfit = nextOutfit,
+                    selectedRoom = nextRoom,
+                    expression = YunaExpression.HAPPY,
+                    speechBubble = "Restored our memories from your phone folder!"
+                )
+            }
+            showSnack("Restored memory & chats from ${state.syncFolderName ?: "folder"}!")
+            scheduleSpeechBubbleHide()
+            scheduleExpressionReset(2400L)
+        }
+    }
+
+    fun disconnectSyncFolder() {
+        val uriStr = _uiState.value.syncFolderUri
+        if (!uriStr.isNullOrBlank()) {
+            folderSync.releaseFolderAccess(Uri.parse(uriStr))
+        }
+        _uiState.update {
+            it.copy(syncFolderUri = null, syncFolderName = null, lastSyncLabel = null)
+        }
+        viewModelScope.launch { prefsRepo.saveSyncFolder(null, null) }
+        showSnack("Phone folder sync disconnected.")
+    }
+
+    private fun autoSyncFolderIfLinked() {
+        val state = _uiState.value
+        val uriStr = state.syncFolderUri ?: return
+        viewModelScope.launch {
+            val ok = folderSync.syncToFolder(
+                treeUri = Uri.parse(uriStr),
+                memory = state.memory,
+                messages = state.messages,
+                mode = state.selectedMode,
+                outfit = state.selectedOutfit,
+                room = state.selectedRoom
+            )
+            if (ok) {
+                val stamp = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
+                _uiState.update { it.copy(lastSyncLabel = "Synced at $stamp") }
+            }
+        }
+    }
+
+    private fun detectReplyExpression(reply: String, mode: YunaMode): YunaExpression {
+        val lower = reply.lowercase()
+        return when {
+            lower.contains("goodnight") || lower.contains("sleepy") || lower.contains("sweet dreams") || lower.contains("zzz") -> YunaExpression.SLEEPY
+            lower.contains("whoa") || lower.contains("omg") || lower.contains("amazing!") || lower.contains("no way") -> YunaExpression.SURPRISED
+            lower.contains("hmm") || lower.contains("let's check") || lower.contains("step 1") || mode == YunaMode.STUDY -> YunaExpression.THINKING
+            lower.contains("yay") || lower.contains("hehe") || lower.contains("awesome") || lower.contains("nice") || lower.contains("!") -> YunaExpression.HAPPY
+            else -> YunaExpression.TALKING
+        }
+    }
+
+    fun onYunaTapped() {
+        val state = _uiState.value
+        recordUserActivity(wakeIfSleeping = true)
+        if (state.isSleeping) {
+            _uiState.update {
+                it.copy(
+                    isSleeping = false,
+                    expression = YunaExpression.HAPPY,
+                    speechBubble = "Ooh! I'm awake and ready!",
+                    reactionBurstId = System.currentTimeMillis()
+                )
+            }
+            scheduleSpeechBubbleHide()
+            scheduleExpressionReset(2200L)
+            return
+        }
+        val namePrefix = state.memory.userName.takeIf { it.isNotBlank() }?.let { "$it! " } ?: ""
+        val line = namePrefix + tapLines.random()
+        _uiState.update {
+            it.copy(
+                expression = YunaExpression.HAPPY,
+                speechBubble = line,
+                reactionBurstId = System.currentTimeMillis()
+            )
+        }
+        scheduleSpeechBubbleHide()
+        scheduleExpressionReset(2200L)
+    }
+
+    fun onHeadPat() {
+        val state = _uiState.value
+        recordUserActivity(wakeIfSleeping = true)
+        val line = if (state.isSleeping) {
+            "Mmm~ gentle pat… I'm awake now!"
+        } else {
+            headPatLines.random()
+        }
+        _uiState.update {
+            it.copy(
+                isSleeping = false,
+                expression = YunaExpression.HAPPY,
+                speechBubble = line,
+                reactionBurstId = System.currentTimeMillis()
+            )
+        }
+        scheduleSpeechBubbleHide()
+        scheduleExpressionReset(2600L)
+    }
+
+    fun onBodyTap() {
+        val state = _uiState.value
+        recordUserActivity(wakeIfSleeping = true)
+        val line = if (state.isSleeping) {
+            "Eep! Whoa—I'm awake now!"
+        } else {
+            bodyWiggleLines.random()
+        }
+        _uiState.update {
+            it.copy(
+                isSleeping = false,
+                expression = YunaExpression.SURPRISED,
+                speechBubble = line,
+                reactionBurstId = System.currentTimeMillis()
+            )
+        }
+        scheduleSpeechBubbleHide()
+        scheduleExpressionReset(1800L)
+    }
+
+    fun onUserTyping() {
+        recordUserActivity(wakeIfSleeping = true)
+    }
+
+    internal fun recordUserActivity(wakeIfSleeping: Boolean = true) {
+        val state = _uiState.value
+        if (wakeIfSleeping && state.isSleeping) {
+            _uiState.update {
+                it.copy(
+                    isSleeping = false,
+                    isIdleLeaning = false,
+                    expression = YunaExpression.HAPPY,
+                    speechBubble = "I'm awake! What's up?"
+                )
+            }
+            YunaWidgetProvider.syncFromApp(
+                context = getApplication(),
+                mood = YunaWidgetProvider.MOOD_HAPPY
+            )
+            scheduleSpeechBubbleHide()
+            scheduleExpressionReset(2200L)
+        } else if (state.isIdleLeaning) {
+            _uiState.update { it.copy(isIdleLeaning = false) }
+        }
+        scheduleInactivitySleep()
+    }
+
+    internal fun scheduleInactivitySleep() {
+        idleLeanJob?.cancel()
+        inactivitySleepJob?.cancel()
+        idleLeanJob = viewModelScope.launch {
+            delay(idleLeanTimeoutMs)
+            val current = _uiState.value
+            val busy = current.aiState is AiResponseState.Thinking ||
+                current.aiState is AiResponseState.Streaming ||
+                current.isSpeaking ||
+                current.isListening
+            if (!busy && !current.isSleeping && !current.isYunaHidden) {
+                _uiState.update {
+                    it.copy(
+                        isIdleLeaning = true,
+                        expression = YunaExpression.HAPPY,
+                        speechBubble = "Hey hey~ Still hanging out?"
+                    )
+                }
+                scheduleSpeechBubbleHide()
+            }
+        }
+        inactivitySleepJob = viewModelScope.launch {
+            delay(inactivityTimeoutMs)
+            val current = _uiState.value
+            val busy = current.aiState is AiResponseState.Thinking ||
+                current.aiState is AiResponseState.Streaming ||
+                current.isSpeaking ||
+                current.isListening
+            if (!busy && !current.isSleeping) {
+                _uiState.update {
+                    it.copy(
+                        isSleeping = true,
+                        isIdleLeaning = false,
+                        expression = YunaExpression.SLEEPY,
+                        speechBubble = "Zzz… taking a quick nap~"
+                    )
+                }
+                YunaWidgetProvider.syncFromApp(
+                    context = getApplication(),
+                    mood = YunaWidgetProvider.MOOD_SLEEPY
+                )
+                scheduleSpeechBubbleHide()
+            }
+        }
+    }
+
+    internal fun scheduleSpeechBubbleHide() {
+        speechBubbleHideJob?.cancel()
+        speechBubbleHideJob = viewModelScope.launch {
+            delay(speechBubbleTimeoutMs)
+            val current = _uiState.value
+            val activelyGenerating = current.aiState is AiResponseState.Thinking ||
+                current.aiState is AiResponseState.Streaming
+            if (!activelyGenerating && current.speechBubble.isNotBlank()) {
+                _uiState.update { it.copy(speechBubble = "") }
+            }
+        }
+    }
+
+    fun setChatPanelFraction(fraction: Float) {
+        val clamped = fraction.coerceIn(0.16f, 0.58f)
+        _uiState.update {
+            it.copy(
+                chatPanelFraction = clamped,
+                chatExpanded = clamped > 0.17f
+            )
+        }
+    }
+
+    fun adjustChatPanelFraction(deltaFraction: Float) {
+        setChatPanelFraction(_uiState.value.chatPanelFraction + deltaFraction)
+    }
+
+    private fun handleLocalCommand(command: YunaVoiceCommand, rawText: String) {
+        when (command) {
+            YunaVoiceCommand.OpenGames -> {
+                val stateBefore = _uiState.value
+                val userMsg = ChatMessage(sender = MessageSender.USER, text = rawText)
+                val yunaMsg = ChatMessage(
+                    sender = MessageSender.YUNA,
+                    text = "Pick a game to play together!",
+                    showsGameCards = true
+                )
+                val updated = stateBefore.messages + userMsg + yunaMsg
+                _uiState.update {
+                    it.copy(
+                        isSleeping = false,
+                        messages = updated,
+                        aiState = AiResponseState.Idle,
+                        expression = YunaExpression.HAPPY,
+                        speechBubble = "Pick a mini-game!",
+                        chatExpanded = true,
+                        chatPanelFraction = maxOf(it.chatPanelFraction, 0.56f)
+                    )
+                }
+                scheduleSpeechBubbleHide()
+                scheduleExpressionReset(2400L)
+                viewModelScope.launch { prefsRepo.saveMessages(updated) }
+                autoSyncFolderIfLinked()
+            }
+            YunaVoiceCommand.OpenOutfitPicker -> {
+                setOutfitPickerVisible(true)
+                showCommandReply("Opening my wardrobe!")
+            }
+            YunaVoiceCommand.OpenMoodCheckIn -> {
+                setMoodSheetVisible(true)
+                showCommandReply("How are you feeling today?")
+            }
+            is YunaVoiceCommand.SwitchOutfit -> {
+                selectOutfit(command.outfit)
+            }
+            is YunaVoiceCommand.SwitchMode -> {
+                selectMode(command.mode)
+            }
+            YunaVoiceCommand.CycleRoom -> {
+                cycleRoom()
+            }
+            YunaVoiceCommand.StartFocusTimer -> {
+                if (!_uiState.value.focusTimer.isRunning) toggleFocusStartPause()
+                setFocusPanelVisible(true)
+            }
+            YunaVoiceCommand.PauseFocusTimer -> {
+                if (_uiState.value.focusTimer.isRunning) toggleFocusStartPause()
+                showCommandReply("Timer paused!")
+            }
+            YunaVoiceCommand.ResetFocusTimer -> {
+                resetFocusTimer()
+                showCommandReply("Timer reset!")
+            }
+            YunaVoiceCommand.Sleep -> {
+                if (!_uiState.value.isSleeping) toggleSleep()
+            }
+            YunaVoiceCommand.Wake -> {
+                if (_uiState.value.isSleeping) toggleSleep() else showCommandReply("I'm right here!")
+            }
+            is YunaVoiceCommand.SetHandsFree -> {
+                setHandsFreeMode(command.enabled)
+            }
+        }
+    }
+
+    private fun showCommandReply(bubble: String) {
+        _uiState.update {
+            it.copy(
+                isSleeping = false,
+                expression = YunaExpression.HAPPY,
+                speechBubble = bubble
+            )
+        }
+        scheduleSpeechBubbleHide()
+        scheduleExpressionReset(2200L)
+        if (_uiState.value.voiceRepliesEnabled) {
+            voiceManager.speak(bubble, YunaExpression.HAPPY)
+        }
+    }
+
+    fun setOutfitPickerVisible(visible: Boolean) {
+        recordUserActivity(wakeIfSleeping = false)
+        _uiState.update { it.copy(showOutfitPicker = visible) }
+    }
+
+    fun setMoodSheetVisible(visible: Boolean) {
+        recordUserActivity(wakeIfSleeping = false)
+        _uiState.update { it.copy(showMoodSheet = visible) }
+    }
+
+    private fun setFocusPanelVisible(visible: Boolean) {
+        _uiState.update {
+            it.copy(
+                showFocusPanel = visible,
+                showMotionPanel = if (visible) false else it.showMotionPanel
+            )
+        }
+    }
+
+    fun toggleHandsFreeMode() {
+        setHandsFreeMode(!_uiState.value.handsFreeMode)
+    }
+
+    fun setHandsFreeMode(enabled: Boolean) {
+        autoRelistenJob?.cancel()
+        _uiState.update {
+            it.copy(
+                handsFreeMode = enabled,
+                expression = if (enabled) YunaExpression.HAPPY else it.expression,
+                speechBubble = if (enabled) "Hands-free on! Just talk to me~" else "Hands-free paused."
+            )
+        }
+        viewModelScope.launch { prefsRepo.saveHandsFreeMode(enabled) }
+        scheduleSpeechBubbleHide()
+        if (enabled && !_uiState.value.isSleeping && !_uiState.value.isSpeaking && !_uiState.value.isListening) {
+            voiceManager.startListening()
+        } else if (!enabled && _uiState.value.isListening) {
+            voiceManager.stopListening()
+        }
+        showSnack(if (enabled) "Hands-free voice mode enabled!" else "Hands-free voice mode off.")
+    }
+
+    private fun maybeScheduleHandsFreeRelisten() {
+        val current = _uiState.value
+        if (!current.handsFreeMode || current.isSleeping || current.isListening || current.showSettings) return
+        if (activeAiJob?.isActive == true) return
+        autoRelistenJob?.cancel()
+        autoRelistenJob = viewModelScope.launch {
+            delay(550L)
+            val latest = _uiState.value
+            if (latest.handsFreeMode && !latest.isSleeping && !latest.isListening && !latest.isSpeaking) {
+                voiceManager.startListening()
+            }
+        }
+    }
+
+    fun checkInMood(mood: DailyMood) {
+        recordUserActivity(wakeIfSleeping = true)
+        val today = todayDayKey()
+        val yesterday = yesterdayDayKey()
+        val current = _uiState.value.moodCheckIn
+        val nextStreak = when (current.lastCheckInDay) {
+            today -> current.streakDays.coerceAtLeast(1)
+            yesterday -> current.streakDays + 1
+            else -> 1
+        }
+        val filtered = current.recentEntries.filterNot { it.dayKey == today }
+        val updatedEntries = (filtered + MoodEntry(today, mood.id)).takeLast(14)
+        val updatedMoodState = MoodCheckInState(
+            todayDayKey = today,
+            todayMood = mood,
+            streakDays = nextStreak,
+            lastCheckInDay = today,
+            recentEntries = updatedEntries
+        )
+        _uiState.update {
+            it.copy(
+                moodCheckIn = updatedMoodState,
+                expression = mood.expression,
+                speechBubble = mood.supportLine,
+                reactionBurstId = System.currentTimeMillis()
+            )
+        }
+        scheduleSpeechBubbleHide()
+        scheduleExpressionReset(2600L)
+        viewModelScope.launch { prefsRepo.saveMoodCheckIn(updatedMoodState) }
+        showSnack("Mood saved! ${nextStreak}-day cozy streak.")
+    }
+
+    private fun todayDayKey(): String =
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
+    private fun yesterdayDayKey(): String {
+        val cal = Calendar.getInstance()
+        cal.add(Calendar.DAY_OF_YEAR, -1)
+        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+    }
+
+    private fun computeActiveStreak(lastDay: String, savedStreak: Int): Int {
+        if (lastDay.isBlank() || savedStreak <= 0) return 0
+        val today = todayDayKey()
+        val yesterday = yesterdayDayKey()
+        return if (lastDay == today || lastDay == yesterday) savedStreak else 0
+    }
+
+    private fun persistGameStats(nextStats: GameStats) {
+        _uiState.update { it.copy(gameStats = nextStats) }
+        viewModelScope.launch { prefsRepo.saveGameStats(nextStats) }
+    }
+
+    fun launchGame(type: YunaGameType) {
+        recordUserActivity(wakeIfSleeping = true)
+        val newGame = when (type) {
+            YunaGameType.TRIVIA -> ActiveGameState.Trivia(YunaMiniGames.startTrivia())
+            YunaGameType.WORD_CHAIN -> ActiveGameState.WordChain(YunaMiniGames.startWordChain())
+            YunaGameType.TWENTY_QUESTIONS -> ActiveGameState.TwentyQuestions(YunaMiniGames.startTwentyQuestions())
+        }
+        val bubble = when (type) {
+            YunaGameType.TRIVIA -> "Trivia time! Pick your answer~"
+            YunaGameType.WORD_CHAIN -> "Word Chain on! Match the last letter!"
+            YunaGameType.TWENTY_QUESTIONS -> "Secret picked! Ask yes or no~"
+        }
+        _uiState.update {
+            it.copy(
+                activeGame = newGame,
+                expression = YunaExpression.HAPPY,
+                speechBubble = bubble,
+                chatExpanded = true,
+                reactionBurstId = System.currentTimeMillis()
+            )
+        }
+        scheduleSpeechBubbleHide()
+        scheduleExpressionReset(2400L)
+    }
+
+    fun answerTrivia(optionIndex: Int) {
+        recordUserActivity(wakeIfSleeping = true)
+        val current = _uiState.value.activeGame as? ActiveGameState.Trivia ?: return
+        val (nextState, isCorrect) = YunaMiniGames.answerTrivia(current.state, optionIndex)
+        val bubble = if (isCorrect) "Nice!! Spot on~" else "Ooh close! Check the fun fact."
+        _uiState.update {
+            it.copy(
+                activeGame = ActiveGameState.Trivia(nextState),
+                expression = if (isCorrect) YunaExpression.HAPPY else YunaExpression.SURPRISED,
+                speechBubble = bubble,
+                reactionBurstId = if (isCorrect) System.currentTimeMillis() else it.reactionBurstId
+            )
+        }
+        scheduleSpeechBubbleHide()
+    }
+
+    fun nextTrivia() {
+        recordUserActivity(wakeIfSleeping = true)
+        val current = _uiState.value.activeGame as? ActiveGameState.Trivia ?: return
+        val nextState = YunaMiniGames.nextTrivia(current.state)
+        var newBest = false
+        if (nextState.finished) {
+            val prev = _uiState.value.gameStats
+            newBest = nextState.score > prev.triviaBestScore
+            val nextStats = prev.copy(
+                triviaBestScore = maxOf(prev.triviaBestScore, nextState.score),
+                triviaWinStreak = if (nextState.score >= 3) prev.triviaWinStreak + 1 else 0,
+                totalGamesPlayed = prev.totalGamesPlayed + 1
+            )
+            persistGameStats(nextStats)
+        }
+        val bubble = if (nextState.finished) {
+            if (newBest) "New best! ${nextState.score}/${nextState.questions.size}!" else "Fun round! Score: ${nextState.score}/${nextState.questions.size}!"
+        } else {
+            "Next question coming up!"
+        }
+        _uiState.update {
+            it.copy(
+                activeGame = ActiveGameState.Trivia(nextState),
+                expression = YunaExpression.HAPPY,
+                speechBubble = bubble,
+                reactionBurstId = if (newBest) System.currentTimeMillis() else it.reactionBurstId
+            )
+        }
+        scheduleSpeechBubbleHide()
+    }
+
+    fun submitWordChain(rawWord: String) {
+        recordUserActivity(wakeIfSleeping = true)
+        val current = _uiState.value.activeGame as? ActiveGameState.WordChain ?: return
+        val nextState = YunaMiniGames.submitWordChain(current.state, rawWord)
+        var newBest = false
+        if (!nextState.isError && nextState.chainCount > 0) {
+            val prev = _uiState.value.gameStats
+            if (nextState.chainCount > prev.wordChainBest) {
+                newBest = true
+                persistGameStats(prev.copy(wordChainBest = nextState.chainCount))
+            }
+        }
+        _uiState.update {
+            it.copy(
+                activeGame = ActiveGameState.WordChain(nextState),
+                expression = if (nextState.isError) YunaExpression.THINKING else YunaExpression.HAPPY,
+                speechBubble = when {
+                    nextState.isError -> "Try '${nextState.requiredLetter.uppercaseChar()}'!"
+                    newBest -> "New best chain: ${nextState.chainCount}!"
+                    else -> nextState.currentWord.replaceFirstChar { c -> c.uppercase() } + "!"
+                }
+            )
+        }
+        scheduleSpeechBubbleHide()
+    }
+
+    fun hintWordChain() {
+        recordUserActivity(wakeIfSleeping = true)
+        val current = _uiState.value.activeGame as? ActiveGameState.WordChain ?: return
+        val hint = YunaMiniGames.hintForWordChain(current.state)
+        val msg = if (hint != null) "Hint: try '$hint'!" else "No hints left — you've got this!"
+        _uiState.update {
+            it.copy(
+                activeGame = ActiveGameState.WordChain(current.state.copy(feedback = msg, isError = false)),
+                expression = YunaExpression.THINKING,
+                speechBubble = msg
+            )
+        }
+        scheduleSpeechBubbleHide()
+    }
+
+    fun askTwentyQuestions(rawInput: String) {
+        recordUserActivity(wakeIfSleeping = true)
+        val current = _uiState.value.activeGame as? ActiveGameState.TwentyQuestions ?: return
+        val nextState = YunaMiniGames.askOrGuessTwentyQuestions(current.state, rawInput)
+        if (nextState.finished) {
+            val prev = _uiState.value.gameStats
+            val nextStats = prev.copy(
+                twentyQWins = if (nextState.playerWon) prev.twentyQWins + 1 else prev.twentyQWins,
+                twentyQStreak = if (nextState.playerWon) prev.twentyQStreak + 1 else 0,
+                totalGamesPlayed = prev.totalGamesPlayed + 1
+            )
+            persistGameStats(nextStats)
+        }
+        _uiState.update {
+            it.copy(
+                activeGame = ActiveGameState.TwentyQuestions(nextState),
+                expression = when {
+                    nextState.playerWon -> YunaExpression.HAPPY
+                    nextState.finished -> YunaExpression.SURPRISED
+                    else -> YunaExpression.THINKING
+                },
+                speechBubble = if (nextState.playerWon) "Yay, you guessed it!" else nextState.history.lastOrNull()?.answer ?: "Hmm~",
+                reactionBurstId = if (nextState.playerWon) System.currentTimeMillis() else it.reactionBurstId
+            )
+        }
+        scheduleSpeechBubbleHide()
+    }
+
+    fun closeActiveGame() {
+        recordUserActivity(wakeIfSleeping = true)
+        _uiState.update {
+            it.copy(
+                activeGame = null,
+                speechBubble = "Closed game! Say 'open games' anytime~"
+            )
+        }
+        scheduleSpeechBubbleHide()
+    }
+
+    fun onDragChanged(dragging: Boolean) {
+        recordUserActivity(wakeIfSleeping = true)
+        if (dragging) {
+            expressionResetJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    expression = YunaExpression.SURPRISED,
+                    speechBubble = "Wheee! Drop me anywhere~"
+                )
+            }
+            scheduleSpeechBubbleHide()
+        } else {
+            _uiState.update {
+                it.copy(
+                    expression = if (it.isSleeping) YunaExpression.SLEEPY else YunaExpression.HAPPY,
+                    speechBubble = if (it.isSleeping) "Zzz… comfy spot!" else "Nice spot!"
+                )
+            }
+            scheduleSpeechBubbleHide()
+            scheduleExpressionReset(1600L)
+        }
+    }
+
+    fun toggleSleep() {
+        val nextSleep = !_uiState.value.isSleeping
+        if (nextSleep) {
+            idleLeanJob?.cancel()
+            inactivitySleepJob?.cancel()
+            autoRelistenJob?.cancel()
+            voiceManager.stopListening()
+            voiceManager.stopSpeaking()
+        } else {
+            scheduleInactivitySleep()
+        }
+        _uiState.update {
+            it.copy(
+                isSleeping = nextSleep,
+                isIdleLeaning = false,
+                expression = if (nextSleep) YunaExpression.SLEEPY else YunaExpression.HAPPY,
+                speechBubble = if (nextSleep) "Goodnight… tap me to wake up~" else "Ooh! I'm awake and ready!"
+            )
+        }
+        scheduleSpeechBubbleHide()
+        YunaWidgetProvider.syncFromApp(
+            context = getApplication(),
+            mood = if (nextSleep) YunaWidgetProvider.MOOD_SLEEPY else YunaWidgetProvider.MOOD_HAPPY
+        )
+        if (!nextSleep) {
+            scheduleExpressionReset(2000L)
+        }
+    }
+
+    fun toggleChatExpanded() {
+        recordUserActivity(wakeIfSleeping = false)
+        val currentlyExpanded = _uiState.value.chatExpanded
+        val nextFraction = if (currentlyExpanded) 0.16f else 0.40f
+        _uiState.update {
+            it.copy(
+                chatExpanded = !currentlyExpanded,
+                chatPanelFraction = nextFraction
+            )
+        }
+    }
+
+    fun setSettingsVisible(visible: Boolean) {
+        _uiState.update { it.copy(showSettings = visible) }
+    }
+
+    fun toggleDarkMode(enabled: Boolean) {
+        _uiState.update { it.copy(isDarkMode = enabled) }
+        viewModelScope.launch { prefsRepo.saveDarkMode(enabled) }
+    }
+
+    fun toggleAutoWalk(enabled: Boolean) {
+        _uiState.update { it.copy(autoWalkEnabled = enabled) }
+        viewModelScope.launch { prefsRepo.saveAutoWalk(enabled) }
+    }
+
+    fun toggleDanceToMusic(enabled: Boolean) {
+        _uiState.update { it.copy(danceToMusicEnabled = enabled) }
+        viewModelScope.launch { prefsRepo.saveDanceToMusic(enabled) }
+    }
+
+    fun toggleChibiMode(enabled: Boolean) {
+        recordUserActivity(wakeIfSleeping = false)
+        _uiState.update {
+            it.copy(
+                chibiModeEnabled = enabled,
+                speechBubble = if (enabled) "Smol chibi Yuna mode~" else "Back to full height!"
+            )
+        }
+        scheduleSpeechBubbleHide()
+        viewModelScope.launch { prefsRepo.saveChibiMode(enabled) }
+    }
+
+    fun toggleNightGlow(enabled: Boolean) {
+        recordUserActivity(wakeIfSleeping = false)
+        _uiState.update {
+            it.copy(
+                nightGlowEnabled = enabled,
+                speechBubble = if (enabled) "Cozy night glow on~" else "Night glow off."
+            )
+        }
+        scheduleSpeechBubbleHide()
+        viewModelScope.launch { prefsRepo.saveNightGlow(enabled) }
+    }
+
+    fun togglePillow(enabled: Boolean) {
+        recordUserActivity(wakeIfSleeping = false)
+        _uiState.update {
+            it.copy(
+                pillowEnabled = enabled,
+                speechBubble = if (enabled) "Ooh, fluffy floating pillow~" else "Pillow tucked away!"
+            )
+        }
+        scheduleSpeechBubbleHide()
+        viewModelScope.launch { prefsRepo.savePillowEnabled(enabled) }
+    }
+
+    fun selectAccessory(accessory: YunaAccessory) {
+        recordUserActivity(wakeIfSleeping = false)
+        if (_uiState.value.selectedAccessory == accessory) return
+        val line = when (accessory) {
+            YunaAccessory.STAR_BERET -> "Ooh, chic Star Beret!"
+            YunaAccessory.CAT_EARS_CAP -> "Meow~ cute Cat Cap!"
+            YunaAccessory.SUN_HAT -> "Sunny picnic vibes!"
+            YunaAccessory.ANGEL_HALO -> "Sparkly angel halo~"
+            YunaAccessory.NONE -> "Showing my star clip!"
+        }
+        _uiState.update {
+            it.copy(
+                selectedAccessory = accessory,
+                speechBubble = line,
+                reactionBurstId = System.currentTimeMillis()
+            )
+        }
+        scheduleSpeechBubbleHide()
+        viewModelScope.launch { prefsRepo.saveSelectedAccessory(accessory) }
+    }
+
+    internal fun setMusicPlayingForTest(playing: Boolean) {
+        _uiState.update { it.copy(isMusicPlaying = playing) }
+    }
+
+    fun toggleVoiceReplies(enabled: Boolean) {
+        if (!enabled) voiceManager.stopSpeaking()
+        _uiState.update { it.copy(voiceRepliesEnabled = enabled) }
+        viewModelScope.launch { prefsRepo.saveVoiceReplies(enabled) }
+    }
+
+    fun cycleAvatarSize() {
+        recordUserActivity(wakeIfSleeping = false)
+        val next = (_uiState.value.avatarScalePreset + 1) % 3
+        val label = when (next) {
+            0 -> "Compact size~"
+            2 -> "Big buddy size!"
+            else -> "Just right!"
+        }
+        _uiState.update {
+            it.copy(
+                avatarScalePreset = next,
+                speechBubble = label
+            )
+        }
+        scheduleSpeechBubbleHide()
+        viewModelScope.launch { prefsRepo.saveAvatarScalePreset(next) }
+    }
+
+    fun setYunaHidden(hidden: Boolean) {
+        if (hidden) {
+            voiceManager.stopListening()
+            _uiState.update { it.copy(isYunaHidden = true, speechBubble = "") }
+            showSnack("Yuna tucked away — tap Show Yuna anytime.")
+        } else {
+            recordUserActivity(wakeIfSleeping = false)
+            _uiState.update {
+                it.copy(
+                    isYunaHidden = false,
+                    expression = YunaExpression.HAPPY,
+                    speechBubble = "I'm back! Miss me?"
+                )
+            }
+            scheduleSpeechBubbleHide()
+            scheduleExpressionReset(2000L)
+        }
+    }
+
+    fun setRemindersSheetVisible(visible: Boolean) {
+        recordUserActivity(wakeIfSleeping = false)
+        _uiState.update { it.copy(showRemindersSheet = visible) }
+    }
+
+    fun addReminder(message: String, delayMinutes: Int, isAlarm: Boolean) {
+        val clean = message.trim().ifBlank {
+            if (isAlarm) "Wake up! Your alarm is ringing!" else "Friendly reminder!"
+        }
+        val triggerAtMs = System.currentTimeMillis() + (delayMinutes.coerceAtLeast(1) * 60_000L)
+        val reminder = YunaReminder(
+            message = clean,
+            triggerAtMs = triggerAtMs,
+            isAlarm = isAlarm,
+            enabled = true,
+            fired = false
+        )
+        val updated = (_uiState.value.reminders + reminder).takeLast(30)
+        _uiState.update {
+            it.copy(
+                reminders = updated,
+                expression = YunaExpression.HAPPY,
+                speechBubble = if (isAlarm) "Alarm set! I'll call out in ${delayMinutes}m~" else "Got it! I'll remind you in ${delayMinutes}m~"
+            )
+        }
+        scheduleSpeechBubbleHide()
+        scheduleExpressionReset(2200L)
+        scheduleAlarmFallback(reminder)
+        viewModelScope.launch { prefsRepo.saveReminders(updated) }
+        showSnack(if (isAlarm) "Alarm set for ${delayMinutes}m from now." else "Reminder set for ${delayMinutes}m from now.")
+    }
+
+    fun toggleReminder(id: String, enabled: Boolean) {
+        val target = _uiState.value.reminders.firstOrNull { it.id == id } ?: return
+        val updated = _uiState.value.reminders.map {
+            if (it.id == id) it.copy(enabled = enabled) else it
+        }
+        _uiState.update { it.copy(reminders = updated) }
+        if (enabled && !target.fired && target.triggerAtMs > System.currentTimeMillis()) {
+            scheduleAlarmFallback(target.copy(enabled = true))
+        } else {
+            cancelAlarmFallback(target)
+        }
+        viewModelScope.launch { prefsRepo.saveReminders(updated) }
+    }
+
+    fun deleteReminder(id: String) {
+        val target = _uiState.value.reminders.firstOrNull { it.id == id }
+        if (target != null) cancelAlarmFallback(target)
+        val updated = _uiState.value.reminders.filterNot { it.id == id }
+        _uiState.update {
+            it.copy(
+                reminders = updated,
+                activeReminderAlert = if (it.activeReminderAlert?.id == id) null else it.activeReminderAlert
+            )
+        }
+        viewModelScope.launch { prefsRepo.saveReminders(updated) }
+    }
+
+    fun dismissReminderAlert() {
+        voiceManager.stopSpeaking()
+        _uiState.update { it.copy(activeReminderAlert = null) }
+    }
+
+    internal fun checkDueReminders(nowMs: Long) {
+        val due = _uiState.value.reminders.filter { it.enabled && !it.fired && it.triggerAtMs <= nowMs }
+        if (due.isEmpty()) return
+        val dueIds = due.map { it.id }.toSet()
+        val firedNow = due.last()
+        val updated = _uiState.value.reminders.map {
+            if (it.id in dueIds) it.copy(fired = true, enabled = false) else it
+        }
+        val prefix = if (firedNow.isAlarm) "Alarm! " else "Reminder: "
+        activeSpeechExpression = YunaExpression.HAPPY
+        _uiState.update {
+            it.copy(
+                reminders = updated,
+                isSleeping = false,
+                expression = YunaExpression.HAPPY,
+                speechBubble = shortenBubble(firedNow.message),
+                activeReminderAlert = firedNow,
+                reactionBurstId = System.currentTimeMillis()
+            )
+        }
+        scheduleSpeechBubbleHide()
+        scheduleInactivitySleep()
+        voiceManager.speak(prefix + firedNow.message, YunaExpression.HAPPY)
+        viewModelScope.launch { prefsRepo.saveReminders(updated) }
+    }
+
+    private fun scheduleAlarmFallback(reminder: YunaReminder) {
+        runCatching {
+            val app = getApplication<Application>()
+            val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val pi = reminderPendingIntent(app, reminder, PendingIntent.FLAG_UPDATE_CURRENT) ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, reminder.triggerAtMs, pi)
+            } else {
+                am.set(AlarmManager.RTC_WAKEUP, reminder.triggerAtMs, pi)
+            }
+        }
+    }
+
+    private fun cancelAlarmFallback(reminder: YunaReminder) {
+        runCatching {
+            val app = getApplication<Application>()
+            val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val pi = reminderPendingIntent(app, reminder, PendingIntent.FLAG_NO_CREATE) ?: return
+            am.cancel(pi)
+            pi.cancel()
+        }
+    }
+
+    private fun reminderPendingIntent(
+        context: Context,
+        reminder: YunaReminder,
+        baseFlag: Int
+    ): PendingIntent? {
+        val intent = Intent(context, YunaReminderReceiver::class.java).apply {
+            putExtra(YunaReminderReceiver.EXTRA_MESSAGE, reminder.message)
+            putExtra(YunaReminderReceiver.EXTRA_IS_ALARM, reminder.isAlarm)
+            putExtra(YunaReminderReceiver.EXTRA_NOTIF_ID, reminder.id.hashCode() and 0x7FFF)
+        }
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            baseFlag or PendingIntent.FLAG_IMMUTABLE
+        } else {
+            baseFlag
+        }
+        return PendingIntent.getBroadcast(context, reminder.id.hashCode(), intent, flags)
+    }
+
+    fun saveMemory(userName: String, preferences: String) {
+        val cleaned = YunaMemory(
+            userName = userName.trim(),
+            preferences = preferences.trim()
+        )
+        _uiState.update {
+            it.copy(
+                memory = cleaned,
+                expression = YunaExpression.HAPPY,
+                speechBubble = if (cleaned.userName.isNotBlank()) {
+                    "Yay, I'll remember you, ${cleaned.userName}!"
+                } else {
+                    "Memory saved locally!"
+                }
+            )
+        }
+        viewModelScope.launch { prefsRepo.saveMemory(cleaned) }
+        autoSyncFolderIfLinked()
+        YunaWidgetProvider.syncFromApp(
+            context = getApplication(),
+            userName = cleaned.userName,
+            mood = YunaWidgetProvider.MOOD_HAPPY
+        )
+        showSnack("Saved locally on this device.")
+        scheduleSpeechBubbleHide()
+        scheduleExpressionReset(2400L)
+    }
+
+    fun clearChatHistory() {
+        val greeting = ChatMessage(
+            sender = MessageSender.YUNA,
+            text = "Fresh page! What should we talk about next?"
+        )
+        _uiState.update {
+            it.copy(
+                messages = listOf(greeting),
+                aiState = AiResponseState.Idle,
+                speechBubble = "Fresh chat started~"
+            )
+        }
+        viewModelScope.launch { prefsRepo.clearChatHistory() }
+        scheduleSpeechBubbleHide()
+        showSnack("Chat history cleared.")
+    }
+
+    fun forgetMe() {
+        voiceManager.stopSpeaking()
+        val resetGreeting = ChatMessage(
+            sender = MessageSender.YUNA,
+            text = "All forgotten! Nice to meet you again — I'm Yuna~"
+        )
+        _uiState.update {
+            it.copy(
+                memory = YunaMemory(),
+                messages = listOf(resetGreeting),
+                aiState = AiResponseState.Idle,
+                expression = YunaExpression.SURPRISED,
+                speechBubble = "Poof! Fresh start~",
+                showSettings = false
+            )
+        }
+        viewModelScope.launch { prefsRepo.forgetMe() }
+        YunaWidgetProvider.syncFromApp(
+            context = getApplication(),
+            userName = "",
+            mood = YunaWidgetProvider.MOOD_IDLE
+        )
+        showSnack("All saved memories & chats cleared.")
+        scheduleSpeechBubbleHide()
+        scheduleExpressionReset(2500L)
+    }
+
+    fun toggleListening() {
+        if (_uiState.value.isListening) {
+            voiceManager.stopListening()
+        } else {
+            voiceManager.startListening()
+        }
+    }
+
+    fun onMicPermissionDenied() {
+        showSnack("Microphone permission is needed for voice chat.")
+    }
+
+    fun startScreenShare(resultCode: Int, data: Intent) {
+        ScreenCaptureService.start(getApplication(), resultCode, data)
+        _uiState.update {
+            it.copy(
+                expression = YunaExpression.HAPPY,
+                speechBubble = "Screen share on! Ask me for tips~"
+            )
+        }
+        scheduleSpeechBubbleHide()
+        scheduleExpressionReset(2400L)
+    }
+
+    fun stopScreenShare() {
+        ScreenCaptureService.stop(getApplication())
+        _uiState.update {
+            it.copy(
+                isSharingScreen = false,
+                hasScreenFrame = false,
+                speechBubble = "Screen share stopped!"
+            )
+        }
+        scheduleSpeechBubbleHide()
+    }
+
+    fun onPipModeChanged(inPip: Boolean) {
+        _uiState.update { it.copy(isInPipMode = inPip) }
+    }
+
+    fun toggleMotionPanel() {
+        _uiState.update { it.copy(showMotionPanel = !it.showMotionPanel) }
+    }
+
+    fun setMotionPanelVisible(visible: Boolean) {
+        _uiState.update { it.copy(showMotionPanel = visible) }
+    }
+
+    fun setVrmMode(enabled: Boolean) {
+        _uiState.update { state ->
+            state.copy(
+                vrmState = state.vrmState.copy(
+                    useVrmMode = enabled,
+                    statusMessage = if (enabled && !state.vrmState.modelLoaded) {
+                        "Missing yuna.vrm — upload a .vrm model to preview 3D animations."
+                    } else {
+                        state.vrmState.statusMessage
+                    }
+                )
+            )
+        }
+    }
+
+    fun selectUploadSlot(motion: YunaMotion) {
+        _uiState.update { state ->
+            state.copy(vrmState = state.vrmState.copy(selectedUploadSlot = motion))
+        }
+    }
+
+    fun requestMotion(motion: YunaMotion) {
+        val currentVrm = _uiState.value.vrmState
+        val isLoaded = currentVrm.loadedMotions.contains(motion.id)
+
+        val fallbackStatus = if (!isLoaded) {
+            "Missing ${motion.fileName} — holding calm standing pose (no invented walk)."
+        } else {
+            "Playing ${motion.label} (${currentVrm.loadedFiles[motion.id] ?: motion.fileName})"
+        }
+
+        // Only switch the 2D expression hint if the motion isn't a missing walk;
+        // never invent a walk animation when walk.vrma is missing.
+        val nextExpr = when {
+            !currentVrm.useVrmMode && motion == YunaMotion.WALK && !isLoaded -> YunaExpression.IDLE
+            !currentVrm.useVrmMode && motion == YunaMotion.HAPPY -> YunaExpression.HAPPY
+            !currentVrm.useVrmMode && motion == YunaMotion.THINKING -> YunaExpression.THINKING
+            !currentVrm.useVrmMode && motion == YunaMotion.IDLE -> YunaExpression.IDLE
+            else -> _uiState.value.expression
+        }
+
+        val bubble = when {
+            !isLoaded -> "Missing ${motion.fileName} — staying in calm standing pose."
+            motion == YunaMotion.WAVE -> "Hiii! Playing wave motion~"
+            motion == YunaMotion.HAPPY -> "Yay! Playing happy motion~"
+            motion == YunaMotion.THINKING -> "Hmm… playing thinking motion."
+            motion == YunaMotion.WALK -> "Taking a stroll~"
+            else -> "Relaxed idle pose~"
+        }
+
+        val cmd = if (currentVrm.useVrmMode) {
+            VrmBridgeCommand.PlayMotion(motion.id, commandSeq.incrementAndGet())
+        } else null
+
+        _uiState.update { state ->
+            state.copy(
+                expression = nextExpr,
+                speechBubble = bubble,
+                vrmState = state.vrmState.copy(
+                    activeMotion = motion.id,
+                    statusMessage = fallbackStatus,
+                    pendingCommand = cmd ?: state.vrmState.pendingCommand
+                )
+            )
+        }
+        scheduleSpeechBubbleHide()
+    }
+
+    fun consumePendingVrmCommand(seq: Long) {
+        _uiState.update { state ->
+            val current = state.vrmState.pendingCommand
+            val match = when (current) {
+                is VrmBridgeCommand.PlayMotion -> current.seq == seq
+                is VrmBridgeCommand.LoadVrm -> current.seq == seq
+                is VrmBridgeCommand.LoadAnimation -> current.seq == seq
+                null -> false
+            }
+            if (match) state.copy(vrmState = state.vrmState.copy(pendingCommand = null)) else state
+        }
+    }
+
+    fun onVrmStatusJson(json: String) {
+        try {
+            val obj = JSONObject(json)
+            val modelLoaded = obj.optBoolean("modelLoaded", false)
+            val activeMotion = obj.optString("activeMotion", YunaMotion.IDLE.id)
+            val loadedArray = obj.optJSONArray("loadedMotions")
+            val loadedMotions = buildSet {
+                if (loadedArray != null) {
+                    for (i in 0 until loadedArray.length()) {
+                        add(loadedArray.optString(i))
+                    }
+                }
+            }
+            val missingArray = obj.optJSONArray("missingFiles")
+            val missingFiles = buildList {
+                if (missingArray != null) {
+                    for (i in 0 until missingArray.length()) {
+                        val name = missingArray.optString(i)
+                        if (name.isNotBlank()) add(name)
+                    }
+                }
+            }
+            val loadedFilesObj = obj.optJSONObject("loadedFiles")
+            val loadedFiles = buildMap {
+                if (loadedFilesObj != null) {
+                    val keys = loadedFilesObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        put(k, loadedFilesObj.optString(k))
+                    }
+                }
+            }
+            val msg = obj.optString("message").ifBlank {
+                if (!modelLoaded) {
+                    "Missing yuna.vrm — upload a .vrm model to preview 3D animations."
+                } else if (missingFiles.isNotEmpty()) {
+                    "Missing: ${missingFiles.joinToString(", ")}"
+                } else {
+                    "All motions loaded."
+                }
+            }
+
+            _uiState.update { state ->
+                state.copy(
+                    vrmState = state.vrmState.copy(
+                        modelLoaded = modelLoaded,
+                        activeMotion = activeMotion,
+                        loadedMotions = loadedMotions,
+                        loadedFiles = loadedFiles,
+                        missingFiles = missingFiles,
+                        statusMessage = msg
+                    )
+                )
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to parse VRM status JSON", e)
+        }
+    }
+
+    fun loadVrmFileFromUri(uri: Uri) {
+        viewModelScope.launch {
+            val resolved = readUriAsBase64(uri, "yuna.vrm")
+            if (resolved == null) {
+                showSnack("Could not read selected .vrm file.")
+                return@launch
+            }
+            val (fileName, base64) = resolved
+            if (!fileName.endsWith(".vrm", ignoreCase = true) && !fileName.endsWith(".glb", ignoreCase = true)) {
+                showSnack("Please pick a .vrm model file.")
+                return@launch
+            }
+            _uiState.update { state ->
+                state.copy(
+                    vrmState = state.vrmState.copy(
+                        useVrmMode = true,
+                        statusMessage = "Loading $fileName…",
+                        pendingCommand = VrmBridgeCommand.LoadVrm(
+                            fileName = fileName,
+                            base64 = base64,
+                            seq = commandSeq.incrementAndGet()
+                        )
+                    )
+                )
+            }
+        }
+    }
+
+    fun loadAnimationFileFromUri(uri: Uri) {
+        viewModelScope.launch {
+            val fallbackSlot = _uiState.value.vrmState.selectedUploadSlot
+            val resolved = readUriAsBase64(uri, "${fallbackSlot.id}.vrma")
+            if (resolved == null) {
+                showSnack("Could not read selected animation file.")
+                return@launch
+            }
+            val (fileName, base64) = resolved
+            val lower = fileName.lowercase()
+            if (!lower.endsWith(".vrma") && !lower.endsWith(".fbx")) {
+                showSnack("Please pick a .vrma or Mixamo .fbx animation file.")
+                return@launch
+            }
+            // Auto-detect motion slot from filename if it clearly matches one; otherwise use selected slot.
+            val targetMotion = YunaMotion.entries.firstOrNull { lower.contains(it.id) } ?: fallbackSlot
+            _uiState.update { state ->
+                state.copy(
+                    vrmState = state.vrmState.copy(
+                        useVrmMode = true,
+                        selectedUploadSlot = targetMotion,
+                        statusMessage = "Loading $fileName into ${targetMotion.label}…",
+                        pendingCommand = VrmBridgeCommand.LoadAnimation(
+                            motionId = targetMotion.id,
+                            fileName = fileName,
+                            base64 = base64,
+                            seq = commandSeq.incrementAndGet()
+                        )
+                    )
+                )
+            }
+        }
+    }
+
+    private suspend fun readUriAsBase64(uri: Uri, fallbackName: String): Pair<String, String>? =
+        withContext(Dispatchers.IO) {
+            try {
+                val resolver = getApplication<Application>().contentResolver
+                var displayName = fallbackName
+                resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) {
+                            cursor.getString(idx)?.takeIf { it.isNotBlank() }?.let { displayName = it }
+                        }
+                    }
+                }
+                val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return@withContext null
+                val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                displayName to encoded
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to read file URI", e)
+                null
+            }
+        }
+
+    fun setAiModelsScreenVisible(visible: Boolean) {
+        recordUserActivity(wakeIfSleeping = false)
+        _uiState.update { state ->
+            state.copy(
+                showAiModelsScreen = visible,
+                showSettings = if (visible) false else state.showSettings
+            )
+        }
+    }
+
+    fun selectQuickProvider(provider: AiProvider) {
+        updateAiModelsAndPersist { it.copy(quickProvider = provider) }
+    }
+
+    fun selectHardProvider(provider: AiProvider) {
+        updateAiModelsAndPersist { it.copy(hardProvider = provider) }
+    }
+
+    fun updateProviderModelName(provider: AiProvider, modelName: String) {
+        updateProviderConfig(provider) { it.copy(modelName = modelName.trim()) }
+        persistAiModelsMeta()
+    }
+
+    fun updateProviderBaseUrl(provider: AiProvider, baseUrl: String) {
+        updateProviderConfig(provider) {
+            it.copy(
+                customBaseUrl = baseUrl.trim(),
+                testStatusMessage = null,
+                testSucceeded = null
+            )
+        }
+        persistAiModelsMeta()
+    }
+
+    fun saveProviderApiKey(provider: AiProvider, rawKey: String) {
+        val trimmed = rawKey.trim()
+        if (trimmed.isBlank()) return
+        val savedOk = runCatching { aiKeyStore.saveKey(provider, trimmed) }.getOrDefault(false)
+        if (savedOk) {
+            updateProviderConfig(provider) {
+                it.copy(
+                    hasSavedKey = true,
+                    testStatusMessage = "Key encrypted and saved securely on this device.",
+                    testSucceeded = true
+                )
+            }
+            showSnack("API key saved securely.")
+        } else {
+            updateProviderConfig(provider) {
+                it.copy(
+                    testStatusMessage = "Could not encrypt and save key on this device.",
+                    testSucceeded = false
+                )
+            }
+        }
+    }
+
+    fun deleteProviderApiKey(provider: AiProvider) {
+        runCatching { aiKeyStore.deleteKey(provider) }
+        updateProviderConfig(provider) {
+            it.copy(
+                hasSavedKey = false,
+                availableModels = emptyList(),
+                testStatusMessage = "API key deleted from this device.",
+                testSucceeded = true
+            )
+        }
+        showSnack("API key deleted.")
+    }
+
+    fun loadProviderModels(provider: AiProvider, draftKey: String? = null) {
+        val state = _uiState.value.aiModels
+        val baseUrl = state.effectiveBaseUrl(provider)
+        val key = draftKey?.trim()?.takeIf { it.isNotBlank() }
+            ?: runCatching { aiKeyStore.getKey(provider) }.getOrNull()
+        updateProviderConfig(provider) {
+            it.copy(isLoadingModels = true, testStatusMessage = null, testSucceeded = null)
+        }
+        viewModelScope.launch {
+            val result = aiProviderClient.loadModels(provider, baseUrl, key)
+            result.fold(
+                onSuccess = { models ->
+                    updateProviderConfig(provider) { cfg ->
+                        cfg.copy(
+                            isLoadingModels = false,
+                            availableModels = models,
+                            modelName = cfg.modelName.ifBlank { models.firstOrNull().orEmpty() },
+                            testStatusMessage = if (models.isEmpty()) {
+                                "No models returned by this provider."
+                            } else {
+                                "Loaded ${models.size} models."
+                            },
+                            testSucceeded = models.isNotEmpty()
+                        )
+                    }
+                    persistAiModelsMeta()
+                },
+                onFailure = { err ->
+                    updateProviderConfig(provider) { cfg ->
+                        cfg.copy(
+                            isLoadingModels = false,
+                            testStatusMessage = AiUrlValidator.sanitizeErrorText(err.message, key),
+                            testSucceeded = false
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun testProviderConnection(provider: AiProvider, draftKey: String? = null) {
+        val state = _uiState.value.aiModels
+        val cfg = state.configFor(provider)
+        val baseUrl = state.effectiveBaseUrl(provider)
+        val key = draftKey?.trim()?.takeIf { it.isNotBlank() }
+            ?: runCatching { aiKeyStore.getKey(provider) }.getOrNull()
+        updateProviderConfig(provider) {
+            it.copy(isTesting = true, testStatusMessage = null, testSucceeded = null)
+        }
+        viewModelScope.launch {
+            val res = aiProviderClient.testConnection(
+                provider = provider,
+                rawBaseUrl = baseUrl,
+                modelName = cfg.modelName,
+                apiKey = key
+            )
+            updateProviderConfig(provider) {
+                it.copy(
+                    isTesting = false,
+                    testStatusMessage = res.message,
+                    testSucceeded = res.ok
+                )
+            }
+        }
+    }
+
+    fun acceptGeminiFallback() {
+        val offer = _uiState.value.pendingGeminiOffer ?: return
+        _uiState.update { it.copy(pendingGeminiOffer = null) }
+        sendMessage(
+            rawText = offer.pendingUserMessage,
+            includeScreenHint = offer.pendingIncludeScreenHint,
+            forceGemini = true,
+            fromVoice = offer.isVoiceRequest
+        )
+    }
+
+    fun dismissGeminiFallback() {
+        _uiState.update { it.copy(pendingGeminiOffer = null) }
+    }
+
+    private fun resolveTaskSlot(mode: YunaMode, text: String): AiTaskSlot {
+        val hardHints = mode == YunaMode.STUDY ||
+            mode == YunaMode.WORK ||
+            text.length > 140 ||
+            text.contains("```") ||
+            text.contains("explain", ignoreCase = true) ||
+            text.contains("debug", ignoreCase = true)
+        return if (hardHints) AiTaskSlot.HARD_TASKS else AiTaskSlot.QUICK_CHAT
+    }
+
+    private fun detectRequestedCapabilities(
+        text: String,
+        hasImage: Boolean,
+        fromVoice: Boolean
+    ): List<AiFeatureCapability> = buildList {
+        if (fromVoice) add(AiFeatureCapability.VOICE)
+        if (hasImage) add(AiFeatureCapability.IMAGES)
+        val lower = text.lowercase()
+        if (
+            lower.contains("search the web") ||
+            lower.contains("web search") ||
+            lower.contains("latest news") ||
+            lower.contains("look up online") ||
+            lower.contains("search online") ||
+            lower.contains("current weather")
+        ) {
+            add(AiFeatureCapability.SEARCH)
+        }
+        if (
+            lower.contains("use tool") ||
+            lower.contains("run tool") ||
+            lower.contains("function call") ||
+            lower.contains("call api")
+        ) {
+            add(AiFeatureCapability.TOOLS)
+        }
+    }
+
+    private fun hasSavedKeySafe(provider: AiProvider): Boolean =
+        runCatching { aiKeyStore.hasKey(provider) }.getOrDefault(false)
+
+    private fun updateAiModelsAndPersist(transform: (AiModelsState) -> AiModelsState) {
+        _uiState.update { it.copy(aiModels = transform(it.aiModels)) }
+        persistAiModelsMeta()
+    }
+
+    private fun updateProviderConfig(
+        provider: AiProvider,
+        transform: (AiProviderConfig) -> AiProviderConfig
+    ) {
+        _uiState.update { state ->
+            val currentCfg = state.aiModels.configFor(provider)
+            val updatedMap = state.aiModels.configs.toMutableMap().apply {
+                put(provider, transform(currentCfg))
+            }
+            state.copy(aiModels = state.aiModels.copy(configs = updatedMap))
+        }
+    }
+
+    private fun persistAiModelsMeta() {
+        val snapshot = _uiState.value.aiModels
+        viewModelScope.launch { prefsRepo.saveAiModelsMeta(snapshot) }
+    }
+
+    fun setWakeWordEnabled(enabled: Boolean) {
+        val app = getApplication<Application>()
+        _uiState.update {
+            it.copy(
+                wakeWordEnabled = enabled,
+                wakeWordStatus = if (!enabled) WakeWordRuntimeStatus.OFF else it.wakeWordStatus
+            )
+        }
+        viewModelScope.launch { prefsRepo.saveWakeWordEnabled(enabled) }
+        if (enabled) {
+            val s = _uiState.value
+            runCatching {
+                WakeWordService.start(app, s.wakeWordSensitivity, s.wakeWordPauseLowBattery)
+            }.onFailure {
+                _uiState.update {
+                    it.copy(wakeWordEnabled = false, wakeWordStatus = WakeWordRuntimeStatus.ERROR)
+                }
+                showSnack("Could not start \"Hey Yuna\" service right now.")
+            }
+        } else {
+            WakeWordService.stop(app)
+        }
+    }
+
+    fun setWakeWordSensitivity(sensitivity: Float) {
+        val clamped = sensitivity.coerceIn(0f, 1f)
+        _uiState.update { it.copy(wakeWordSensitivity = clamped) }
+        viewModelScope.launch { prefsRepo.saveWakeWordSensitivity(clamped) }
+        if (_uiState.value.wakeWordEnabled) {
+            WakeWordService.updateConfig(
+                getApplication(),
+                clamped,
+                _uiState.value.wakeWordPauseLowBattery
+            )
+        }
+    }
+
+    fun setWakeWordPauseLowBattery(pause: Boolean) {
+        _uiState.update { it.copy(wakeWordPauseLowBattery = pause) }
+        viewModelScope.launch { prefsRepo.saveWakeWordPauseLowBattery(pause) }
+        if (_uiState.value.wakeWordEnabled) {
+            WakeWordService.updateConfig(
+                getApplication(),
+                _uiState.value.wakeWordSensitivity,
+                pause
+            )
+        }
+    }
+
+    fun importVoskModelFolder(treeUri: Uri) {
+        val app = getApplication<Application>()
+        showSnack("Importing Vosk offline model…")
+        viewModelScope.launch {
+            val res = VoskWakeWordEngine.importModelFromTree(app, treeUri)
+            res.fold(
+                onSuccess = {
+                    _uiState.update { it.copy(voskModelInstalled = true) }
+                    showSnack("Vosk offline model installed! Ready for \"Hey Yuna\".")
+                    if (_uiState.value.wakeWordEnabled) {
+                        val s = _uiState.value
+                        WakeWordService.stop(app)
+                        delay(250L)
+                        WakeWordService.start(app, s.wakeWordSensitivity, s.wakeWordPauseLowBattery)
+                    }
+                },
+                onFailure = { err ->
+                    showSnack(err.message ?: "Could not import Vosk model folder.")
+                }
+            )
+        }
+    }
+
+    // --- Outreach Helper (#3): leads, follow-up reminders, approval-gated email drafts ---
+
+    fun setOutreachSheetVisible(visible: Boolean) {
+        recordUserActivity(wakeIfSleeping = false)
+        _uiState.update { it.copy(showOutreachSheet = visible) }
+    }
+
+    fun addOutreachLead(
+        company: String,
+        contact: String,
+        email: String,
+        pitch: String,
+        notes: String,
+        followUpDays: Int
+    ) {
+        val cleanCompany = company.trim().take(80)
+        if (cleanCompany.isBlank()) return
+        val days = followUpDays.coerceIn(1, 30)
+        val followUpAtMs = System.currentTimeMillis() + days * 86_400_000L
+        val lead = OutreachLead(
+            company = cleanCompany,
+            contactName = contact.trim().take(60),
+            email = email.trim().take(120),
+            servicePitch = pitch.trim().take(180),
+            notes = notes.trim().take(240),
+            stage = LeadStage.NEW,
+            followUpAtMs = followUpAtMs
+        )
+        val updated = (_uiState.value.outreachLeads + lead).takeLast(80)
+        _uiState.update {
+            it.copy(
+                outreachLeads = updated,
+                expression = YunaExpression.HAPPY,
+                speechBubble = "Added $cleanCompany! Follow-up set in ${days}d~"
+            )
+        }
+        viewModelScope.launch { prefsRepo.saveOutreachLeads(updated) }
+        addReminder(
+            message = "Follow up with $cleanCompany${if (lead.contactName.isNotBlank()) " (${lead.contactName})" else ""}",
+            delayMinutes = days * 24 * 60,
+            isAlarm = false
+        )
+        scheduleSpeechBubbleHide()
+        scheduleExpressionReset(2200L)
+        showSnack("Saved lead $cleanCompany with a ${days}-day follow-up reminder.")
+    }
+
+    fun cycleOutreachLeadStage(leadId: String) {
+        val updated = _uiState.value.outreachLeads.map { lead ->
+            if (lead.id == leadId) lead.copy(stage = lead.stage.next()) else lead
+        }
+        _uiState.update { it.copy(outreachLeads = updated) }
+        viewModelScope.launch { prefsRepo.saveOutreachLeads(updated) }
+    }
+
+    fun scheduleLeadFollowUp(leadId: String, days: Int) {
+        val safeDays = days.coerceIn(1, 30)
+        val target = _uiState.value.outreachLeads.firstOrNull { it.id == leadId } ?: return
+        val followUpAtMs = System.currentTimeMillis() + safeDays * 86_400_000L
+        val updated = _uiState.value.outreachLeads.map {
+            if (it.id == leadId) it.copy(followUpAtMs = followUpAtMs) else it
+        }
+        _uiState.update { it.copy(outreachLeads = updated) }
+        viewModelScope.launch { prefsRepo.saveOutreachLeads(updated) }
+        addReminder(
+            message = "Follow up with ${target.company}",
+            delayMinutes = safeDays * 24 * 60,
+            isAlarm = false
+        )
+    }
+
+    fun deleteOutreachLead(leadId: String) {
+        val updated = _uiState.value.outreachLeads.filterNot { it.id == leadId }
+        _uiState.update {
+            it.copy(
+                outreachLeads = updated,
+                activeEmailDraft = if (it.activeEmailDraft?.leadId == leadId) null else it.activeEmailDraft
+            )
+        }
+        viewModelScope.launch { prefsRepo.saveOutreachLeads(updated) }
+    }
+
+    fun openEmailDraft(lead: OutreachLead) {
+        val draft = OutreachEmailDrafter.buildLocalDraft(
+            lead = lead,
+            senderName = _uiState.value.memory.userName
+        )
+        _uiState.update { it.copy(activeEmailDraft = draft) }
+    }
+
+    fun updateEmailDraft(toEmail: String, subject: String, body: String) {
+        val current = _uiState.value.activeEmailDraft ?: return
+        _uiState.update {
+            it.copy(
+                activeEmailDraft = current.copy(
+                    toEmail = toEmail,
+                    subject = subject,
+                    body = body
+                )
+            )
+        }
+    }
+
+    fun dismissEmailDraft() {
+        _uiState.update { it.copy(activeEmailDraft = null) }
+    }
+
+    fun markDraftApproved(draft: OutreachEmailDraft) {
+        val updated = _uiState.value.outreachLeads.map { lead ->
+            if (lead.id == draft.leadId) {
+                lead.copy(
+                    email = draft.toEmail.trim(),
+                    draftSubject = draft.subject,
+                    draftBody = draft.body,
+                    stage = if (lead.stage == LeadStage.NEW) LeadStage.CONTACTED else lead.stage
+                )
+            } else {
+                lead
+            }
+        }
+        _uiState.update {
+            it.copy(
+                outreachLeads = updated,
+                activeEmailDraft = null,
+                expression = YunaExpression.HAPPY,
+                speechBubble = "Opened in your email app to send!"
+            )
+        }
+        viewModelScope.launch { prefsRepo.saveOutreachLeads(updated) }
+        scheduleSpeechBubbleHide()
+        scheduleExpressionReset(2200L)
+    }
+
+    fun polishEmailDraftWithAi() {
+        val draft = _uiState.value.activeEmailDraft ?: return
+        val lead = _uiState.value.outreachLeads.firstOrNull { it.id == draft.leadId } ?: return
+        val stateBefore = _uiState.value
+        _uiState.update { it.copy(activeEmailDraft = draft.copy(isPolishing = true)) }
+
+        viewModelScope.launch {
+            val prompt = buildString {
+                append("Polish this short, friendly, professional agency outreach email body. ")
+                append("Keep it concise (under 110 words), clear, and non-pushy. ")
+                append("Return ONLY the email body text with no subject line or extra commentary.\n")
+                append("Company: ${lead.company}\n")
+                if (lead.contactName.isNotBlank()) append("Contact: ${lead.contactName}\n")
+                if (lead.servicePitch.isNotBlank()) append("Offer: ${lead.servicePitch}\n")
+                append("Draft:\n${draft.body}")
+            }
+            val result = runCatching {
+                val activeProvider = stateBefore.aiModels.hardProvider
+                val useBuiltInGemini = activeProvider == AiProvider.GEMINI && !hasSavedKeySafe(AiProvider.GEMINI)
+                if (useBuiltInGemini) {
+                    aiRepo.streamReply(
+                        history = emptyList(),
+                        userMessage = prompt,
+                        mode = YunaMode.WORK,
+                        memory = stateBefore.memory,
+                        screenFrame = null,
+                        onPartial = {}
+                    )
+                } else {
+                    val key = runCatching { aiKeyStore.getKey(activeProvider) }.getOrNull().orEmpty()
+                    if (key.isBlank()) {
+                        throw IllegalStateException("No API key saved for ${getApplication<Application>().getString(activeProvider.labelRes)}.")
+                    }
+                    aiProviderClient.generateReply(
+                        provider = activeProvider,
+                        rawBaseUrl = stateBefore.aiModels.effectiveBaseUrl(activeProvider),
+                        modelName = stateBefore.aiModels.effectiveModel(AiTaskSlot.HARD_TASKS),
+                        apiKey = key,
+                        mode = YunaMode.WORK,
+                        memory = stateBefore.memory,
+                        history = emptyList(),
+                        userMessage = prompt,
+                        screenFrame = null
+                    )
+                }
+            }
+            result.fold(
+                onSuccess = { polishedRaw ->
+                    val cleaned = aiRepo.parseReplyTags(polishedRaw).cleanText.trim()
+                    _uiState.update { current ->
+                        val active = current.activeEmailDraft
+                        if (active != null && active.leadId == draft.leadId) {
+                            current.copy(
+                                activeEmailDraft = active.copy(
+                                    body = cleaned.ifBlank { active.body },
+                                    isPolishing = false
+                                )
+                            )
+                        } else {
+                            current
+                        }
+                    }
+                    showSnack("Draft polished! Review before approving.")
+                },
+                onFailure = {
+                    _uiState.update { current ->
+                        val active = current.activeEmailDraft
+                        if (active != null && active.leadId == draft.leadId) {
+                            current.copy(activeEmailDraft = active.copy(isPolishing = false))
+                        } else {
+                            current
+                        }
+                    }
+                    showSnack("Could not reach AI to polish draft — kept your local draft.")
+                }
+            )
+        }
+    }
+
+    // --- Morning Briefing (#1): time, HTTPS Open-Meteo weather, reminders, top 3 tasks ---
+
+    fun setMorningBriefingVisible(visible: Boolean) {
+        recordUserActivity(wakeIfSleeping = false)
+        _uiState.update { it.copy(showMorningBriefing = visible) }
+        if (visible && _uiState.value.weatherSnapshot.tempC == null && !_uiState.value.isLoadingWeather) {
+            refreshBriefingWeather(_uiState.value.briefingCity)
+        }
+    }
+
+    fun refreshBriefingWeather(cityInput: String) {
+        val cleanCity = cityInput.trim().take(60).ifBlank { "Nairobi" }
+        _uiState.update {
+            it.copy(
+                briefingCity = cleanCity,
+                isLoadingWeather = true
+            )
+        }
+        viewModelScope.launch {
+            prefsRepo.saveBriefingCity(cleanCity)
+            val snapshot = weatherClient.fetchWeather(cleanCity)
+            _uiState.update {
+                it.copy(
+                    weatherSnapshot = snapshot,
+                    isLoadingWeather = false
+                )
+            }
+        }
+    }
+
+    fun addDailyTask(title: String) {
+        val clean = title.trim().take(80)
+        if (clean.isBlank()) return
+        val current = _uiState.value.dailyTasks
+        if (current.size >= 3) {
+            showSnack("Top 3 tasks full — check one off or delete first.")
+            return
+        }
+        val updated = current + DailyTask(title = clean)
+        _uiState.update { it.copy(dailyTasks = updated) }
+        viewModelScope.launch { prefsRepo.saveDailyTasks(updated) }
+    }
+
+    fun toggleDailyTask(taskId: String) {
+        val updated = _uiState.value.dailyTasks.map {
+            if (it.id == taskId) it.copy(done = !it.done) else it
+        }
+        _uiState.update { it.copy(dailyTasks = updated) }
+        viewModelScope.launch { prefsRepo.saveDailyTasks(updated) }
+    }
+
+    fun deleteDailyTask(taskId: String) {
+        val updated = _uiState.value.dailyTasks.filterNot { it.id == taskId }
+        _uiState.update { it.copy(dailyTasks = updated) }
+        viewModelScope.launch { prefsRepo.saveDailyTasks(updated) }
+    }
+
+    fun speakMorningBriefing() {
+        val state = _uiState.value
+        val timeLabel = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
+        val text = MorningBriefingFormatter.buildSpokenText(
+            userName = state.memory.userName,
+            timeLabel = timeLabel,
+            weather = state.weatherSnapshot,
+            tasks = state.dailyTasks,
+            activeReminders = state.reminders
+        )
+        activeSpeechExpression = YunaExpression.HAPPY
+        _uiState.update {
+            it.copy(
+                expression = YunaExpression.HAPPY,
+                speechBubble = shortenBubble(text),
+                reactionBurstId = System.currentTimeMillis()
+            )
+        }
+        scheduleSpeechBubbleHide()
+        if (state.voiceRepliesEnabled) {
+            voiceManager.speak(text, YunaExpression.HAPPY)
+        } else {
+            scheduleExpressionReset(3000L)
+        }
+    }
+
+    fun showSnack(message: String) {
+        _uiState.update { it.copy(snackMessage = message) }
+    }
+
+    fun consumeSnack() {
+        _uiState.update { it.copy(snackMessage = null) }
+    }
+
+    private fun scheduleExpressionReset(delayMs: Long) {
+        expressionResetJob?.cancel()
+        expressionResetJob = viewModelScope.launch {
+            delay(delayMs)
+            _uiState.update { current ->
+                if (current.aiState is AiResponseState.Idle && !current.isSpeaking && !current.isListening) {
+                    current.copy(
+                        expression = if (current.isSleeping) YunaExpression.SLEEPY else YunaExpression.IDLE
+                    )
+                } else {
+                    current
+                }
+            }
+        }
+    }
+
+    private fun shortenBubble(text: String): String {
+        val single = text.replace(Regex("\\s+"), " ").trim()
+        return if (single.length <= 72) single else single.take(69).trimEnd() + "…"
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        idleLeanJob?.cancel()
+        inactivitySleepJob?.cancel()
+        speechBubbleHideJob?.cancel()
+        autoRelistenJob?.cancel()
+        focusTimerJob?.cancel()
+        voiceManager.release()
+    }
+}

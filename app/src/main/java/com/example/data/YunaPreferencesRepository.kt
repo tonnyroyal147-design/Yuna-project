@@ -1,0 +1,598 @@
+package com.example.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.model.AiModelsState
+import com.example.model.AiProvider
+import com.example.model.AiProviderConfig
+import com.example.model.ChatMessage
+import com.example.model.DailyMood
+import com.example.model.DailyTask
+import com.example.model.GameStats
+import com.example.model.LeadStage
+import com.example.model.MessageSender
+import com.example.model.MoodCheckInState
+import com.example.model.MoodEntry
+import com.example.model.OutreachLead
+import com.example.model.YunaAccessory
+import com.example.model.YunaMemory
+import com.example.model.YunaMode
+import com.example.model.YunaOutfit
+import com.example.model.YunaReminder
+import com.example.model.YunaRoom
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
+
+private val Context.yunaDataStore: DataStore<Preferences> by preferencesDataStore(name = "yuna_local_prefs")
+
+data class YunaStoredData(
+    val memory: YunaMemory = YunaMemory(),
+    val selectedMode: YunaMode = YunaMode.CHAT,
+    val selectedOutfit: YunaOutfit = YunaOutfit.SIGNATURE,
+    val selectedRoom: YunaRoom = YunaRoom.AUTO,
+    val isDarkMode: Boolean = false,
+    val autoWalkEnabled: Boolean = true,
+    val danceToMusicEnabled: Boolean = true,
+    val chibiModeEnabled: Boolean = false,
+    val nightGlowEnabled: Boolean = false,
+    val pillowEnabled: Boolean = false,
+    val selectedAccessory: YunaAccessory = YunaAccessory.NONE,
+    val voiceRepliesEnabled: Boolean = true,
+    val handsFreeMode: Boolean = false,
+    val voiceCutenessOffset: Float = 0f,
+    val syncFolderUri: String? = null,
+    val syncFolderName: String? = null,
+    val messages: List<ChatMessage> = emptyList(),
+    val gameStats: GameStats = GameStats(),
+    val moodCheckIn: MoodCheckInState = MoodCheckInState(),
+    val reminders: List<YunaReminder> = emptyList(),
+    val avatarScalePreset: Int = 1,
+    val aiModels: AiModelsState = AiModelsState(),
+    val wakeWordEnabled: Boolean = false,
+    val wakeWordSensitivity: Float = 0.5f,
+    val wakeWordPauseLowBattery: Boolean = true,
+    val outreachLeads: List<OutreachLead> = emptyList(),
+    val dailyTasks: List<DailyTask> = emptyList(),
+    val briefingCity: String = "Nairobi"
+)
+
+class YunaPreferencesRepository(private val context: Context) {
+
+    private object Keys {
+        val USER_NAME = stringPreferencesKey("user_name")
+        val USER_PREFS = stringPreferencesKey("user_preferences")
+        val SELECTED_MODE = stringPreferencesKey("selected_mode")
+        val SELECTED_OUTFIT = stringPreferencesKey("selected_outfit")
+        val SELECTED_ROOM = stringPreferencesKey("selected_room")
+        val DARK_MODE = booleanPreferencesKey("dark_mode")
+        val AUTO_WALK = booleanPreferencesKey("auto_walk")
+        val DANCE_TO_MUSIC = booleanPreferencesKey("dance_to_music")
+        val CHIBI_MODE = booleanPreferencesKey("chibi_mode")
+        val NIGHT_GLOW = booleanPreferencesKey("night_glow")
+        val PILLOW_ENABLED = booleanPreferencesKey("pillow_enabled")
+        val SELECTED_ACCESSORY = stringPreferencesKey("selected_accessory")
+        val VOICE_REPLIES = booleanPreferencesKey("voice_replies")
+        val HANDS_FREE_MODE = booleanPreferencesKey("hands_free_mode")
+        val VOICE_CUTENESS = floatPreferencesKey("voice_cuteness_offset")
+        val SYNC_FOLDER_URI = stringPreferencesKey("sync_folder_uri")
+        val SYNC_FOLDER_NAME = stringPreferencesKey("sync_folder_name")
+        val CHAT_HISTORY = stringPreferencesKey("chat_history_json")
+        val GAME_STATS = stringPreferencesKey("game_stats_json")
+        val MOOD_CHECKIN = stringPreferencesKey("mood_checkin_json")
+        val REMINDERS = stringPreferencesKey("reminders_json")
+        val AVATAR_SCALE = intPreferencesKey("avatar_scale_preset")
+        val AI_MODELS_META = stringPreferencesKey("ai_models_metadata_json")
+        val WAKE_WORD_ENABLED = booleanPreferencesKey("wake_word_enabled")
+        val WAKE_WORD_SENSITIVITY = floatPreferencesKey("wake_word_sensitivity")
+        val WAKE_WORD_PAUSE_LOW_BATTERY = booleanPreferencesKey("wake_word_pause_low_battery")
+        val OUTREACH_LEADS = stringPreferencesKey("outreach_leads_json")
+        val DAILY_TASKS = stringPreferencesKey("daily_tasks_json")
+        val BRIEFING_CITY = stringPreferencesKey("briefing_city")
+    }
+
+    val storedData: Flow<YunaStoredData> = context.yunaDataStore.data.map { prefs ->
+        YunaStoredData(
+            memory = YunaMemory(
+                userName = prefs[Keys.USER_NAME].orEmpty(),
+                preferences = prefs[Keys.USER_PREFS].orEmpty()
+            ),
+            selectedMode = YunaMode.fromId(prefs[Keys.SELECTED_MODE]),
+            selectedOutfit = YunaOutfit.fromId(prefs[Keys.SELECTED_OUTFIT]),
+            selectedRoom = YunaRoom.fromId(prefs[Keys.SELECTED_ROOM]),
+            isDarkMode = prefs[Keys.DARK_MODE] ?: true,
+            autoWalkEnabled = prefs[Keys.AUTO_WALK] ?: true,
+            danceToMusicEnabled = prefs[Keys.DANCE_TO_MUSIC] ?: true,
+            chibiModeEnabled = prefs[Keys.CHIBI_MODE] ?: false,
+            nightGlowEnabled = prefs[Keys.NIGHT_GLOW] ?: false,
+            pillowEnabled = prefs[Keys.PILLOW_ENABLED] ?: false,
+            selectedAccessory = YunaAccessory.fromId(prefs[Keys.SELECTED_ACCESSORY]),
+            voiceRepliesEnabled = prefs[Keys.VOICE_REPLIES] ?: true,
+            handsFreeMode = prefs[Keys.HANDS_FREE_MODE] ?: false,
+            voiceCutenessOffset = prefs[Keys.VOICE_CUTENESS] ?: 0f,
+            syncFolderUri = prefs[Keys.SYNC_FOLDER_URI],
+            syncFolderName = prefs[Keys.SYNC_FOLDER_NAME],
+            messages = decodeMessages(prefs[Keys.CHAT_HISTORY].orEmpty()),
+            gameStats = decodeGameStats(prefs[Keys.GAME_STATS].orEmpty()),
+            moodCheckIn = decodeMoodCheckIn(prefs[Keys.MOOD_CHECKIN].orEmpty()),
+            reminders = decodeReminders(prefs[Keys.REMINDERS].orEmpty()),
+            avatarScalePreset = (prefs[Keys.AVATAR_SCALE] ?: 1).coerceIn(0, 2),
+            aiModels = decodeAiModelsMeta(prefs[Keys.AI_MODELS_META].orEmpty()),
+            wakeWordEnabled = prefs[Keys.WAKE_WORD_ENABLED] ?: false,
+            wakeWordSensitivity = (prefs[Keys.WAKE_WORD_SENSITIVITY] ?: 0.5f).coerceIn(0f, 1f),
+            wakeWordPauseLowBattery = prefs[Keys.WAKE_WORD_PAUSE_LOW_BATTERY] ?: true,
+            outreachLeads = decodeOutreachLeads(prefs[Keys.OUTREACH_LEADS].orEmpty()),
+            dailyTasks = decodeDailyTasks(prefs[Keys.DAILY_TASKS].orEmpty()),
+            briefingCity = prefs[Keys.BRIEFING_CITY]?.takeIf { it.isNotBlank() } ?: "Nairobi"
+        )
+    }
+
+    suspend fun saveMemory(memory: YunaMemory) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.USER_NAME] = memory.userName.trim().take(60)
+            prefs[Keys.USER_PREFS] = memory.preferences.trim().take(400)
+        }
+    }
+
+    suspend fun saveMode(mode: YunaMode) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.SELECTED_MODE] = mode.id
+        }
+    }
+
+    suspend fun saveOutfit(outfit: YunaOutfit) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.SELECTED_OUTFIT] = outfit.id
+        }
+    }
+
+    suspend fun saveRoom(room: YunaRoom) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.SELECTED_ROOM] = room.id
+        }
+    }
+
+    suspend fun saveDarkMode(enabled: Boolean) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.DARK_MODE] = enabled
+        }
+    }
+
+    suspend fun saveAutoWalk(enabled: Boolean) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.AUTO_WALK] = enabled
+        }
+    }
+
+    suspend fun saveDanceToMusic(enabled: Boolean) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.DANCE_TO_MUSIC] = enabled
+        }
+    }
+
+    suspend fun saveChibiMode(enabled: Boolean) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.CHIBI_MODE] = enabled
+        }
+    }
+
+    suspend fun saveNightGlow(enabled: Boolean) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.NIGHT_GLOW] = enabled
+        }
+    }
+
+    suspend fun savePillowEnabled(enabled: Boolean) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.PILLOW_ENABLED] = enabled
+        }
+    }
+
+    suspend fun saveSelectedAccessory(accessory: YunaAccessory) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.SELECTED_ACCESSORY] = accessory.id
+        }
+    }
+
+    suspend fun saveVoiceReplies(enabled: Boolean) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.VOICE_REPLIES] = enabled
+        }
+    }
+
+    suspend fun saveHandsFreeMode(enabled: Boolean) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.HANDS_FREE_MODE] = enabled
+        }
+    }
+
+    suspend fun saveGameStats(stats: GameStats) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.GAME_STATS] = encodeGameStats(stats)
+        }
+    }
+
+    suspend fun saveMoodCheckIn(moodState: MoodCheckInState) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.MOOD_CHECKIN] = encodeMoodCheckIn(moodState)
+        }
+    }
+
+    suspend fun saveReminders(reminders: List<YunaReminder>) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.REMINDERS] = encodeReminders(reminders.takeLast(30))
+        }
+    }
+
+    suspend fun saveAvatarScalePreset(preset: Int) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.AVATAR_SCALE] = preset.coerceIn(0, 2)
+        }
+    }
+
+    suspend fun saveAiModelsMeta(state: AiModelsState) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.AI_MODELS_META] = encodeAiModelsMeta(state)
+        }
+    }
+
+    suspend fun saveWakeWordEnabled(enabled: Boolean) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.WAKE_WORD_ENABLED] = enabled
+        }
+    }
+
+    suspend fun saveWakeWordSensitivity(sensitivity: Float) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.WAKE_WORD_SENSITIVITY] = sensitivity.coerceIn(0f, 1f)
+        }
+    }
+
+    suspend fun saveWakeWordPauseLowBattery(pause: Boolean) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.WAKE_WORD_PAUSE_LOW_BATTERY] = pause
+        }
+    }
+
+    suspend fun saveOutreachLeads(leads: List<OutreachLead>) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.OUTREACH_LEADS] = encodeOutreachLeads(leads.takeLast(80))
+        }
+    }
+
+    suspend fun saveDailyTasks(tasks: List<DailyTask>) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.DAILY_TASKS] = encodeDailyTasks(tasks.take(3))
+        }
+    }
+
+    suspend fun saveBriefingCity(city: String) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.BRIEFING_CITY] = city.trim().take(60).ifBlank { "Nairobi" }
+        }
+    }
+
+    suspend fun saveVoiceCuteness(offset: Float) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.VOICE_CUTENESS] = offset.coerceIn(-0.14f, 0.22f)
+        }
+    }
+
+    suspend fun saveSyncFolder(uri: String?, name: String?) {
+        context.yunaDataStore.edit { prefs ->
+            if (uri.isNullOrBlank()) {
+                prefs.remove(Keys.SYNC_FOLDER_URI)
+                prefs.remove(Keys.SYNC_FOLDER_NAME)
+            } else {
+                prefs[Keys.SYNC_FOLDER_URI] = uri
+                prefs[Keys.SYNC_FOLDER_NAME] = name.orEmpty().ifBlank { "Selected folder" }
+            }
+        }
+    }
+
+    suspend fun saveMessages(messages: List<ChatMessage>) {
+        // Keep the latest 60 messages to keep DataStore compact and fast
+        val bounded = messages.filterNot { it.isError }.takeLast(60)
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.CHAT_HISTORY] = encodeMessages(bounded)
+        }
+    }
+
+    suspend fun clearChatHistory() {
+        context.yunaDataStore.edit { prefs ->
+            prefs.remove(Keys.CHAT_HISTORY)
+        }
+    }
+
+    suspend fun forgetMe() {
+        context.yunaDataStore.edit { prefs ->
+            prefs.remove(Keys.USER_NAME)
+            prefs.remove(Keys.USER_PREFS)
+            prefs.remove(Keys.CHAT_HISTORY)
+        }
+    }
+
+    private fun encodeMessages(messages: List<ChatMessage>): String {
+        val array = JSONArray()
+        for (msg in messages) {
+            val obj = JSONObject()
+                .put("id", msg.id)
+                .put("sender", msg.sender.name)
+                .put("text", msg.text)
+                .put("ts", msg.timestampMs)
+                .put("screen", msg.hasScreenAttachment)
+            array.put(obj)
+        }
+        return array.toString()
+    }
+
+    private fun decodeMessages(json: String): List<ChatMessage> {
+        if (json.isBlank()) return emptyList()
+        return runCatching {
+            val array = JSONArray(json)
+            buildList {
+                for (i in 0 until array.length()) {
+                    val obj = array.getJSONObject(i)
+                    val sender = runCatching {
+                        MessageSender.valueOf(obj.optString("sender", MessageSender.YUNA.name))
+                    }.getOrDefault(MessageSender.YUNA)
+                    add(
+                        ChatMessage(
+                            id = obj.optString("id"),
+                            sender = sender,
+                            text = obj.optString("text"),
+                            timestampMs = obj.optLong("ts", System.currentTimeMillis()),
+                            hasScreenAttachment = obj.optBoolean("screen", false)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeGameStats(stats: GameStats): String =
+        JSONObject()
+            .put("triviaBest", stats.triviaBestScore)
+            .put("triviaStreak", stats.triviaWinStreak)
+            .put("wordChainBest", stats.wordChainBest)
+            .put("twentyQWins", stats.twentyQWins)
+            .put("twentyQStreak", stats.twentyQStreak)
+            .put("totalPlayed", stats.totalGamesPlayed)
+            .toString()
+
+    private fun decodeGameStats(json: String): GameStats {
+        if (json.isBlank()) return GameStats()
+        return runCatching {
+            val obj = JSONObject(json)
+            GameStats(
+                triviaBestScore = obj.optInt("triviaBest", 0),
+                triviaWinStreak = obj.optInt("triviaStreak", 0),
+                wordChainBest = obj.optInt("wordChainBest", 0),
+                twentyQWins = obj.optInt("twentyQWins", 0),
+                twentyQStreak = obj.optInt("twentyQStreak", 0),
+                totalGamesPlayed = obj.optInt("totalPlayed", 0)
+            )
+        }.getOrDefault(GameStats())
+    }
+
+    private fun encodeMoodCheckIn(state: MoodCheckInState): String {
+        val entriesArr = JSONArray()
+        for (e in state.recentEntries.takeLast(14)) {
+            entriesArr.put(JSONObject().put("day", e.dayKey).put("mood", e.moodId))
+        }
+        return JSONObject()
+            .put("streak", state.streakDays)
+            .put("lastDay", state.lastCheckInDay)
+            .put("entries", entriesArr)
+            .toString()
+    }
+
+    private fun decodeMoodCheckIn(json: String): MoodCheckInState {
+        if (json.isBlank()) return MoodCheckInState()
+        return runCatching {
+            val obj = JSONObject(json)
+            val arr = obj.optJSONArray("entries")
+            val entries = buildList<MoodEntry> {
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val item = arr.getJSONObject(i)
+                        val day = item.optString("day")
+                        val mood = item.optString("mood")
+                        if (day.isNotBlank() && mood.isNotBlank()) {
+                            add(MoodEntry(day, mood))
+                        }
+                    }
+                }
+            }
+            val lastDay = obj.optString("lastDay")
+            MoodCheckInState(
+                todayMood = null,
+                streakDays = obj.optInt("streak", 0),
+                lastCheckInDay = lastDay,
+                recentEntries = entries
+            )
+        }.getOrDefault(MoodCheckInState())
+    }
+
+    private fun encodeReminders(reminders: List<YunaReminder>): String {
+        val arr = JSONArray()
+        for (r in reminders) {
+            arr.put(
+                JSONObject()
+                    .put("id", r.id)
+                    .put("msg", r.message)
+                    .put("at", r.triggerAtMs)
+                    .put("alarm", r.isAlarm)
+                    .put("enabled", r.enabled)
+                    .put("fired", r.fired)
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeReminders(json: String): List<YunaReminder> {
+        if (json.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(json)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val msg = o.optString("msg")
+                    if (msg.isNotBlank()) {
+                        add(
+                            YunaReminder(
+                                id = o.optString("id"),
+                                message = msg,
+                                triggerAtMs = o.optLong("at", 0L),
+                                isAlarm = o.optBoolean("alarm", false),
+                                enabled = o.optBoolean("enabled", true),
+                                fired = o.optBoolean("fired", false)
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    // Stores only non-secret provider names, model IDs, and custom base URL — NEVER API keys.
+    private fun encodeAiModelsMeta(state: AiModelsState): String {
+        val configsObj = JSONObject()
+        AiProvider.entries.forEach { provider ->
+            val cfg = state.configFor(provider)
+            configsObj.put(
+                provider.id,
+                JSONObject()
+                    .put("model", cfg.modelName)
+                    .put("baseUrl", if (provider.requiresCustomBaseUrl) cfg.customBaseUrl else "")
+            )
+        }
+        return JSONObject()
+            .put("quick", state.quickProvider.id)
+            .put("hard", state.hardProvider.id)
+            .put("configs", configsObj)
+            .toString()
+    }
+
+    private fun decodeAiModelsMeta(json: String): AiModelsState {
+        if (json.isBlank()) return AiModelsState()
+        return runCatching {
+            val obj = JSONObject(json)
+            val quick = AiProvider.fromId(obj.optString("quick"))
+            val hard = AiProvider.fromId(obj.optString("hard"))
+            val cfgObj = obj.optJSONObject("configs")
+            val configs = AiProvider.entries.associateWith { provider ->
+                val item = cfgObj?.optJSONObject(provider.id)
+                val model = item?.optString("model").orEmpty().ifBlank { provider.defaultQuickModel }
+                val baseUrl = if (provider.requiresCustomBaseUrl) {
+                    item?.optString("baseUrl").orEmpty()
+                } else {
+                    provider.defaultBaseUrl
+                }
+                AiProviderConfig(
+                    modelName = model,
+                    customBaseUrl = baseUrl
+                )
+            }
+            AiModelsState(
+                quickProvider = quick,
+                hardProvider = hard,
+                configs = configs
+            )
+        }.getOrDefault(AiModelsState())
+    }
+
+    private fun encodeOutreachLeads(leads: List<OutreachLead>): String {
+        val arr = JSONArray()
+        for (lead in leads) {
+            arr.put(
+                JSONObject()
+                    .put("id", lead.id)
+                    .put("company", lead.company)
+                    .put("contact", lead.contactName)
+                    .put("email", lead.email)
+                    .put("pitch", lead.servicePitch)
+                    .put("notes", lead.notes)
+                    .put("stage", lead.stage.id)
+                    .put("followUp", lead.followUpAtMs)
+                    .put("draftSubject", lead.draftSubject)
+                    .put("draftBody", lead.draftBody)
+                    .put("created", lead.createdAtMs)
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeOutreachLeads(json: String): List<OutreachLead> {
+        if (json.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(json)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val company = o.optString("company")
+                    if (company.isNotBlank()) {
+                        add(
+                            OutreachLead(
+                                id = o.optString("id"),
+                                company = company,
+                                contactName = o.optString("contact"),
+                                email = o.optString("email"),
+                                servicePitch = o.optString("pitch"),
+                                notes = o.optString("notes"),
+                                stage = LeadStage.fromId(o.optString("stage")),
+                                followUpAtMs = o.optLong("followUp", 0L),
+                                draftSubject = o.optString("draftSubject"),
+                                draftBody = o.optString("draftBody"),
+                                createdAtMs = o.optLong("created", 0L)
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeDailyTasks(tasks: List<DailyTask>): String {
+        val arr = JSONArray()
+        for (task in tasks) {
+            arr.put(
+                JSONObject()
+                    .put("id", task.id)
+                    .put("title", task.title)
+                    .put("done", task.done)
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeDailyTasks(json: String): List<DailyTask> {
+        if (json.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(json)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val title = o.optString("title")
+                    if (title.isNotBlank()) {
+                        add(
+                            DailyTask(
+                                id = o.optString("id"),
+                                title = title,
+                                done = o.optBoolean("done", false)
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+}

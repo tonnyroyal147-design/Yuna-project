@@ -1,0 +1,6 @@
+{
+  "name": "Yuna",
+  "description": "An original animated chibi AI companion for games, study, work, coding, writing, and daily chat with voice, screen sharing, and picture-in-picture mode.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

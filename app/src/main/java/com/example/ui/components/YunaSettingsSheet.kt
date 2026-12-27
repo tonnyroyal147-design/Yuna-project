@@ -1,0 +1,920 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Checkroom
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DirectionsWalk
+import androidx.compose.material.icons.rounded.Face
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.MeetingRoom
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Weekend
+import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Widgets
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.R
+import com.example.model.YunaAccessory
+import com.example.model.YunaExpression
+import com.example.model.YunaOutfit
+import com.example.model.YunaRoom
+import com.example.model.YunaUiState
+import com.example.ui.theme.LocalYunaColors
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun YunaSettingsSheet(
+    state: YunaUiState,
+    onDismiss: () -> Unit,
+    onSelectOutfit: (YunaOutfit) -> Unit,
+    onSelectRoom: (YunaRoom) -> Unit,
+    onVoiceCutenessChange: (Float) -> Unit,
+    onPreviewVoice: (YunaExpression) -> Unit,
+    onPickSyncFolder: () -> Unit,
+    onSyncNow: () -> Unit,
+    onRestoreFromFolder: () -> Unit,
+    onDisconnectSyncFolder: () -> Unit,
+    onSaveMemory: (String, String) -> Unit,
+    onToggleDarkMode: (Boolean) -> Unit,
+    onToggleAutoWalk: (Boolean) -> Unit,
+    onToggleDanceToMusic: (Boolean) -> Unit = {},
+    onToggleChibiMode: (Boolean) -> Unit = {},
+    onToggleNightGlow: (Boolean) -> Unit = {},
+    onTogglePillow: (Boolean) -> Unit = {},
+    onSelectAccessory: (YunaAccessory) -> Unit = {},
+    onToggleVoiceReplies: (Boolean) -> Unit,
+    onAddWidgetClick: () -> Unit,
+    onOpenAiModels: () -> Unit = {},
+    onToggleWakeWord: (Boolean) -> Unit = {},
+    onWakeWordSensitivityChange: (Float) -> Unit = {},
+    onToggleWakeWordLowBattery: (Boolean) -> Unit = {},
+    onImportVoskModel: () -> Unit = {},
+    onOpenAppSettings: () -> Unit = {},
+    onClearChat: () -> Unit,
+    onForgetMe: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var nameInput by remember(state.memory.userName) { mutableStateOf(state.memory.userName) }
+    var prefsInput by remember(state.memory.preferences) { mutableStateOf(state.memory.preferences) }
+    var confirmForget by remember { mutableStateOf(false) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.settings_title),
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            // AI Models entry point
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .clickable(onClick = onOpenAiModels)
+                    .testTag("open_ai_models_button")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.settings_ai_models),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        val quickLabel = stringResource(state.aiModels.quickProvider.labelRes)
+                        val hardLabel = stringResource(state.aiModels.hardProvider.labelRes)
+                        Text(
+                            text = "Quick: $quickLabel • Hard: $hardLabel",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            // Hey Yuna offline wake-word controls
+            YunaWakeWordSection(
+                enabled = state.wakeWordEnabled,
+                sensitivity = state.wakeWordSensitivity,
+                pauseOnLowBattery = state.wakeWordPauseLowBattery,
+                runtimeStatus = state.wakeWordStatus,
+                voskInstalled = state.voskModelInstalled,
+                onToggleEnabled = onToggleWakeWord,
+                onSensitivityChange = onWakeWordSensitivityChange,
+                onTogglePauseLowBattery = onToggleWakeWordLowBattery,
+                onImportVoskModel = onImportVoskModel,
+                onOpenAppSettings = onOpenAppSettings
+            )
+
+            // Custom Outfits Wardrobe Picker
+            OutfitPickerSection(
+                selectedOutfit = state.selectedOutfit,
+                isVrmMode = state.vrmState.useVrmMode,
+                onSelectOutfit = onSelectOutfit
+            )
+
+            // Original Hats & Halo Accessory Picker
+            AccessoryPickerSection(
+                selectedAccessory = state.selectedAccessory,
+                onSelectAccessory = onSelectAccessory
+            )
+
+            // Cozy Room Backdrop selector
+            RoomPickerSection(
+                selectedRoom = state.selectedRoom,
+                onSelectRoom = onSelectRoom
+            )
+
+            // Cute Expression-Aware Voice controls
+            CuteVoiceSection(
+                voiceCutenessOffset = state.voiceCutenessOffset,
+                onCutenessChange = onVoiceCutenessChange,
+                onPreviewVoice = onPreviewVoice
+            )
+
+            // Appearance & behavior toggles
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.DarkMode,
+                        label = stringResource(R.string.settings_dark_mode),
+                        checked = state.isDarkMode,
+                        onCheckedChange = onToggleDarkMode,
+                        tag = "toggle_dark_mode"
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.DirectionsWalk,
+                        label = stringResource(R.string.settings_auto_walk),
+                        checked = state.autoWalkEnabled,
+                        onCheckedChange = onToggleAutoWalk,
+                        tag = "toggle_auto_walk"
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.MusicNote,
+                        label = stringResource(R.string.settings_dance_to_music),
+                        checked = state.danceToMusicEnabled,
+                        onCheckedChange = onToggleDanceToMusic,
+                        tag = "toggle_dance_to_music"
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.Face,
+                        label = stringResource(R.string.settings_chibi_mode),
+                        checked = state.chibiModeEnabled,
+                        onCheckedChange = onToggleChibiMode,
+                        tag = "toggle_chibi_mode"
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.Lightbulb,
+                        label = stringResource(R.string.settings_night_glow),
+                        checked = state.nightGlowEnabled,
+                        onCheckedChange = onToggleNightGlow,
+                        tag = "toggle_night_glow"
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.Weekend,
+                        label = stringResource(R.string.settings_floating_pillow),
+                        checked = state.pillowEnabled,
+                        onCheckedChange = onTogglePillow,
+                        tag = "toggle_floating_pillow"
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.RecordVoiceOver,
+                        label = stringResource(R.string.settings_voice_replies),
+                        checked = state.voiceRepliesEnabled,
+                        onCheckedChange = onToggleVoiceReplies,
+                        tag = "toggle_voice_replies"
+                    )
+                }
+            }
+
+            // Pin home screen widget button
+            FilledTonalButton(
+                onClick = onAddWidgetClick,
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("add_widget_button")
+            ) {
+                Icon(Icons.Rounded.Widgets, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.settings_add_widget))
+            }
+
+            // Phone Folder Sync Section (SAF OpenDocumentTree — zero broad storage permission)
+            PhoneFolderSyncSection(
+                folderName = state.syncFolderName,
+                lastSyncLabel = state.lastSyncLabel,
+                onPickFolder = onPickSyncFolder,
+                onSyncNow = onSyncNow,
+                onRestore = onRestoreFromFolder,
+                onDisconnect = onDisconnectSyncFolder
+            )
+
+            // Local Memory Section
+            Text(
+                text = stringResource(R.string.settings_memory_section),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+
+            OutlinedTextField(
+                value = nameInput,
+                onValueChange = { nameInput = it },
+                label = { Text(stringResource(R.string.settings_name_label)) },
+                singleLine = true,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("memory_name_input")
+            )
+
+            OutlinedTextField(
+                value = prefsInput,
+                onValueChange = { prefsInput = it },
+                label = { Text(stringResource(R.string.settings_prefs_label)) },
+                placeholder = { Text(stringResource(R.string.settings_prefs_hint)) },
+                minLines = 2,
+                maxLines = 4,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("memory_prefs_input")
+            )
+
+            Button(
+                onClick = { onSaveMemory(nameInput, prefsInput) },
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("save_memory_button")
+            ) {
+                Icon(Icons.Rounded.Favorite, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.settings_save_memory))
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // Clear / Forget me controls
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedButton(
+                    onClick = onClearChat,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("clear_chat_button")
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.settings_clear_chat), maxLines = 1)
+                }
+
+                Button(
+                    onClick = { confirmForget = true },
+                    shape = RoundedCornerShape(18.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("forget_me_button")
+                ) {
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.settings_forget_me), maxLines = 1)
+                }
+            }
+
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = stringResource(R.string.settings_voice_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = stringResource(R.string.settings_privacy_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+
+    if (confirmForget) {
+        AlertDialog(
+            onDismissRequest = { confirmForget = false },
+            title = { Text(stringResource(R.string.settings_forget_confirm_title)) },
+            text = { Text(stringResource(R.string.settings_forget_confirm_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmForget = false
+                        onForgetMe()
+                    },
+                    modifier = Modifier.testTag("confirm_forget_button")
+                ) {
+                    Text(
+                        stringResource(R.string.settings_confirm_forget),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmForget = false }) {
+                    Text(stringResource(R.string.settings_cancel))
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun SettingsToggleRow(
+    icon: ImageVector,
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    tag: String
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f)
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag(tag)
+        )
+    }
+}
+
+@Composable
+private fun OutfitPickerSection(
+    selectedOutfit: YunaOutfit,
+    isVrmMode: Boolean,
+    onSelectOutfit: (YunaOutfit) -> Unit
+) {
+    val extras = LocalYunaColors.current
+    val isInspection = LocalInspectionMode.current
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("outfit_picker_section")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Checkroom,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = stringResource(R.string.settings_outfits_section),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = stringResource(
+                    if (isVrmMode) R.string.settings_outfits_vrm_note
+                    else R.string.settings_outfits_hint
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(vertical = 2.dp)
+        ) {
+            YunaOutfit.entries.forEach { outfit ->
+                val isSelected = outfit == selectedOutfit
+                val label = stringResource(outfit.labelRes)
+                val subtitle = stringResource(outfit.subtitleRes)
+                val accessibilityText = stringResource(
+                    if (isSelected) R.string.cd_outfit_selected else R.string.cd_outfit_option,
+                    label
+                )
+                val previewPainter = if (isInspection) {
+                    painterResource(outfit.previewRes)
+                } else {
+                    null
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f)
+                    },
+                    border = BorderStroke(
+                        width = if (isSelected) 2.dp else 1.dp,
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        }
+                    ),
+                    tonalElevation = if (isSelected) 4.dp else 0.dp,
+                    modifier = Modifier
+                        .width(114.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable { onSelectOutfit(outfit) }
+                        .semantics {
+                            selected = isSelected
+                            contentDescription = accessibilityText
+                        }
+                        .testTag("outfit_card_${outfit.id}")
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(2f / 3f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            extras.lavenderPill.copy(alpha = if (isSelected) 0.55f else 0.25f),
+                                            extras.pinkPill.copy(alpha = if (isSelected) 0.35f else 0.14f)
+                                        )
+                                    )
+                                )
+                        ) {
+                            AsyncImage(
+                                model = outfit.previewRes,
+                                contentDescription = null,
+                                placeholder = previewPainter,
+                                error = previewPainter,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(top = 4.dp)
+                            )
+
+                            if (isSelected) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(6.dp)
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccessoryPickerSection(
+    selectedAccessory: YunaAccessory,
+    onSelectAccessory: (YunaAccessory) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.AutoAwesome,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = stringResource(R.string.accessories_section_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+        ) {
+            YunaAccessory.entries.forEach { acc ->
+                FilterChip(
+                    selected = acc == selectedAccessory,
+                    onClick = { onSelectAccessory(acc) },
+                    label = { Text(stringResource(acc.labelRes), maxLines = 1) },
+                    modifier = Modifier.testTag("accessory_chip_${acc.id}")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RoomPickerSection(
+    selectedRoom: YunaRoom,
+    onSelectRoom: (YunaRoom) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.MeetingRoom,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = stringResource(R.string.room_section_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+        ) {
+            YunaRoom.entries.forEach { room ->
+                FilterChip(
+                    selected = room == selectedRoom,
+                    onClick = { onSelectRoom(room) },
+                    label = { Text(stringResource(room.labelRes), maxLines = 1) },
+                    modifier = Modifier.testTag("room_chip_${room.id}")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CuteVoiceSection(
+    voiceCutenessOffset: Float,
+    onCutenessChange: (Float) -> Unit,
+    onPreviewVoice: (YunaExpression) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("cute_voice_section")
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.GraphicEq,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = stringResource(R.string.voice_section_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(R.string.voice_cuteness_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Slider(
+                    value = voiceCutenessOffset,
+                    onValueChange = onCutenessChange,
+                    valueRange = -0.14f..0.22f,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("voice_cuteness_slider")
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+            ) {
+                val samples = listOf(
+                    YunaExpression.HAPPY to R.string.voice_test_happy,
+                    YunaExpression.THINKING to R.string.voice_test_thinking,
+                    YunaExpression.SLEEPY to R.string.voice_test_sleepy,
+                    YunaExpression.SURPRISED to R.string.voice_test_surprised
+                )
+                samples.forEach { (expr, labelRes) ->
+                    OutlinedButton(
+                        onClick = { onPreviewVoice(expr) },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.testTag("voice_test_${expr.name.lowercase()}")
+                    ) {
+                        Text(stringResource(labelRes), maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhoneFolderSyncSection(
+    folderName: String?,
+    lastSyncLabel: String?,
+    onPickFolder: () -> Unit,
+    onSyncNow: () -> Unit,
+    onRestore: () -> Unit,
+    onDisconnect: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("phone_folder_sync_section")
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.FolderOpen,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = stringResource(R.string.sync_section_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Text(
+                text = if (!folderName.isNullOrBlank()) {
+                    buildString {
+                        append(stringResource(R.string.sync_folder_connected, folderName))
+                        if (!lastSyncLabel.isNullOrBlank()) {
+                            append(" • $lastSyncLabel")
+                        }
+                    }
+                } else {
+                    stringResource(R.string.sync_folder_none)
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = stringResource(R.string.sync_section_desc),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (folderName.isNullOrBlank()) {
+                FilledTonalButton(
+                    onClick = onPickFolder,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("sync_pick_folder_button")
+                ) {
+                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.sync_pick_folder))
+                }
+            } else {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    FilledTonalButton(
+                        onClick = onSyncNow,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("sync_now_button")
+                    ) {
+                        Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.sync_now), maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = onRestore,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("sync_restore_button")
+                    ) {
+                        Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.sync_restore), maxLines = 1)
+                    }
+                }
+                TextButton(
+                    onClick = onDisconnect,
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .testTag("sync_disconnect_button")
+                ) {
+                    Text(stringResource(R.string.sync_disconnect))
+                }
+            }
+        }
+    }
+}
+

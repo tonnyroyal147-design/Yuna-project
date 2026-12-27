@@ -1,0 +1,11 @@
+{
+  "expectedAnimations": [
+    "idle.vrma",
+    "walk.vrma",
+    "wave.vrma",
+    "happy.vrma",
+    "thinking.vrma"
+  ],
+  "expectedModel": "yuna.vrm",
+  "note": "Place yuna.vrm and .vrma animation files in app/src/main/assets/yuna_vrm/public/animations/ or upload .vrm, .vrma, and Mixamo .fbx files directly in the Motion Test Panel."
+}
