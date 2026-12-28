@@ -365,7 +365,7 @@ fun YunaChatPanel(
                     value = draft,
                     onValueChange = {
                         draft = it
-                        if (it.isNotEmpty()) onUserTyping()
+                        onUserTyping()
                     },
                     placeholder = {
                         Text(
@@ -590,6 +590,19 @@ private fun ChatBubble(message: ChatMessage) {
                         else -> MaterialTheme.colorScheme.onSurface
                     },
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                )
+            }
+
+            if (!isUser && !message.isError && !message.modelLabel.isNullOrBlank()) {
+                Text(
+                    text = stringResource(R.string.ai_chat_model_label, message.modelLabel),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .padding(start = 6.dp, top = 2.dp)
+                        .testTag("chat_message_model_label")
                 )
             }
         }

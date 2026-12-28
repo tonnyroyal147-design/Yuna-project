@@ -212,6 +212,18 @@ fun YunaAvatar(
         else -> pose
     }
 
+    val canDanceNow = isDancingToMusic &&
+        !isDragged &&
+        !isListening &&
+        !mouthActive &&
+        expression != YunaExpression.THINKING &&
+        expression != YunaExpression.SURPRISED &&
+        expression != YunaExpression.TALKING &&
+        effectivePose != YunaCompanionPose.SLEEPING &&
+        effectivePose != YunaCompanionPose.DANGLING &&
+        effectivePose != YunaCompanionPose.WALKING &&
+        effectivePose != YunaCompanionPose.SITTING
+
     // Use full custom companion pose sprites for Signature outfit; fallback gracefully for other outfits
     val activeRes = if (outfit == YunaOutfit.SIGNATURE) {
         when {
@@ -226,16 +238,16 @@ fun YunaAvatar(
             effectivePose == YunaCompanionPose.WALKING -> {
                 if (walkFrame % 2 == 0) R.drawable.yuna_body_walk1 else R.drawable.yuna_body_walk2
             }
-            isDancingToMusic || expression == YunaExpression.HAPPY -> R.drawable.yuna_body_happy
+            canDanceNow || expression == YunaExpression.HAPPY -> R.drawable.yuna_body_happy
             else -> R.drawable.yuna_body_idle
         }
     } else {
         when {
             isDragged || expression == YunaExpression.SURPRISED -> outfit.surprisedRes
             expression == YunaExpression.THINKING -> outfit.thinkingRes
-            isDancingToMusic || expression == YunaExpression.HAPPY || effectivePose == YunaCompanionPose.CHEERING || effectivePose == YunaCompanionPose.WAVING -> outfit.happyRes
-            expression == YunaExpression.SLEEPY || effectivePose == YunaCompanionPose.SLEEPING -> outfit.sleepyRes
             mouthActive || expression == YunaExpression.TALKING -> outfit.talkingRes
+            expression == YunaExpression.SLEEPY || effectivePose == YunaCompanionPose.SLEEPING -> outfit.sleepyRes
+            canDanceNow || expression == YunaExpression.HAPPY || effectivePose == YunaCompanionPose.CHEERING || effectivePose == YunaCompanionPose.WAVING -> outfit.happyRes
             else -> outfit.previewRes
         }
     }
@@ -393,8 +405,8 @@ fun YunaAvatar(
                 drawCleanSpark(Offset(left + drawW * 0.72f, top + drawH * 0.08f - rise * 0.8f), 6.dp.toPx(), YunaHoodiePink.copy(alpha = burstAlpha))
             }
 
-            // Gentle drifting music notes while dancing to active music
-            if (isDancingToMusic && effectivePose != YunaCompanionPose.SLEEPING && effectivePose != YunaCompanionPose.DANGLING) {
+            // Gentle drifting music notes only when actively grooving to music
+            if (canDanceNow) {
                 val noteCycle1 = (timeSec * 0.55f) % 1f
                 val noteCycle2 = (timeSec * 0.55f + 0.5f) % 1f
                 val n1Alpha = sin(noteCycle1 * PI).toFloat().coerceIn(0f, 1f) * 0.88f
@@ -412,14 +424,35 @@ fun YunaAvatar(
             }
         }
 
-        // Smooth pose rendering with collar-anchored pendulum sway when dangling, gentle facing flip when walking,
-        // soft rhythmic sway when dancing to music, and playful damped wiggle when tapped on torso or legs
+        // Smooth pose rendering matched to what Yuna is doing right now:
+        // collar-anchored pendulum sway when dangling, directional flip when walking,
+        // varied multi-phrase groove only when idle with music playing, subtle nod when talking,
+        // slight curious tilt when thinking, and damped wiggle on torso/leg taps.
         val isDangling = effectivePose == YunaCompanionPose.DANGLING
-        val musicDancing = isDancingToMusic && !isDangling && effectivePose != YunaCompanionPose.SLEEPING
+        val musicPhase = ((timeSec / 4.2f).toInt() % 3)
         val flipX = if (outfit == YunaOutfit.SIGNATURE && effectivePose == YunaCompanionPose.WALKING && facingRight) -1f else 1f
         val walkBobY = if (effectivePose == YunaCompanionPose.WALKING) abs(sin(timeSec * 7.2f)) * -5.5f else 0f
-        val musicBobY = if (musicDancing) abs(sin(timeSec * 5.2f)) * -7.5f else 0f
-        val musicTiltDeg = if (musicDancing) sin(timeSec * 2.6f) * 3.8f else 0f
+        val talkBobY = if (mouthActive && !isDangling && effectivePose != YunaCompanionPose.SLEEPING) abs(sin(timeSec * 6.0f)) * -2.5f else 0f
+        val musicBobY = if (canDanceNow) {
+            when (musicPhase) {
+                0 -> abs(sin(timeSec * 4.4f)) * -3.5f // soft side-sway groove
+                1 -> abs(sin(timeSec * 5.6f)) * -7.0f // upbeat bounce
+                else -> abs(sin(timeSec * 3.1f)) * -2.0f // calm chill nod
+            }
+        } else 0f
+        val musicTiltDeg = if (canDanceNow) {
+            when (musicPhase) {
+                0 -> sin(timeSec * 2.2f) * 3.6f
+                1 -> sin(timeSec * 2.8f) * 2.2f
+                else -> sin(timeSec * 1.6f) * 1.4f
+            }
+        } else 0f
+        val activityTiltDeg = when {
+            isDangling || effectivePose == YunaCompanionPose.SLEEPING -> 0f
+            expression == YunaExpression.THINKING -> -2.6f + sin(timeSec * 1.4f) * 0.7f
+            isListening -> 1.5f
+            else -> 0f
+        }
         val wiggleTiltDeg = wiggleAmount.value * 7.5f
         val wiggleShiftDp = wiggleAmount.value * 8f
         val chibiScaleX by animateFloatAsState(
@@ -464,7 +497,7 @@ fun YunaAvatar(
                     scaleY = swapPop.value * chibiScaleY * leanScale
                     scaleX = swapPop.value * flipX * chibiScaleX * leanScale
                     translationX = if (isDangling) 0f else wiggleShiftDp.dp.toPx()
-                    rotationZ = if (isDangling) dragTiltDeg.coerceIn(-18f, 18f) else (musicTiltDeg + wiggleTiltDeg + leanTiltDeg)
+                    rotationZ = if (isDangling) dragTiltDeg.coerceIn(-18f, 18f) else (musicTiltDeg + activityTiltDeg + wiggleTiltDeg + leanTiltDeg)
                     transformOrigin = if (isDangling) TransformOrigin(0.5f, 0.14f) else TransformOrigin(0.5f, 0.94f)
                 }
         ) {
@@ -499,7 +532,7 @@ fun YunaAvatar(
 
                     // Slight relaxed weight shift anchored at feet
                     var dx = weightShift * 2.4f * heightAboveFeet
-                    var dy = (jumpY.value + walkBobY + musicBobY) * scaleFit
+                    var dy = (jumpY.value + walkBobY + talkBobY + musicBobY) * scaleFit
 
                     // Soft chest breathing only (zero arm/leg swing rotations)
                     dy -= breath * 3.0f * chestEnv

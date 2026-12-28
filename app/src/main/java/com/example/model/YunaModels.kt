@@ -117,7 +117,8 @@ data class ChatMessage(
     val timestampMs: Long = System.currentTimeMillis(),
     val hasScreenAttachment: Boolean = false,
     val isError: Boolean = false,
-    val showsGameCards: Boolean = false
+    val showsGameCards: Boolean = false,
+    val modelLabel: String? = null
 )
 
 data class YunaMemory(
@@ -360,14 +361,20 @@ data class YunaUiState(
     val partialTranscript: String = "",
     val isSharingScreen: Boolean = false,
     val hasScreenFrame: Boolean = false,
+    val isLookingAtScreen: Boolean = false,
     val isFloatingOverlayActive: Boolean = false,
     val isFloatingOverlayHidden: Boolean = false,
+    val calmModeEnabled: Boolean = false,
+    val climbObjectsEnabled: Boolean = false,
+    val ledgeServiceConnected: Boolean = false,
     val overlaySizeScale: Float = 1.0f,
     val overlayOpacity: Float = 1.0f,
     val chatExpanded: Boolean = true,
     val chatPanelFraction: Float = 0.40f,
     val showSettings: Boolean = false,
     val showAiModelsScreen: Boolean = false,
+    val showVoiceScreen: Boolean = false,
+    val voiceSettings: VoiceSettingsState = VoiceSettingsState(),
     val showOutfitPicker: Boolean = false,
     val showMoodSheet: Boolean = false,
     val showRemindersSheet: Boolean = false,
@@ -376,7 +383,9 @@ data class YunaUiState(
     val showMotionPanel: Boolean = false,
     val showFocusPanel: Boolean = false,
     val aiModels: AiModelsState = AiModelsState(),
+    val startedOfflineInAuto: Boolean = false,
     val pendingGeminiOffer: PendingGeminiFallbackPrompt? = null,
+    val pendingOnlineSendPrompt: PendingOnlineSendPrompt? = null,
     val wakeWordEnabled: Boolean = false,
     val wakeWordSensitivity: Float = 0.5f,
     val wakeWordPauseLowBattery: Boolean = true,

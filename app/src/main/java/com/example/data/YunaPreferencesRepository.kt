@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.model.AiBrainMode
 import com.example.model.AiModelsState
 import com.example.model.AiProvider
 import com.example.model.AiProviderConfig
@@ -26,6 +27,9 @@ import com.example.model.YunaMemory
 import com.example.model.YunaMode
 import com.example.model.YunaOutfit
 import com.example.model.YunaReminder
+import com.example.model.ImportedPiperVoice
+import com.example.model.VoicePresets
+import com.example.model.VoiceSettingsState
 import com.example.model.YunaRoom
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -66,7 +70,11 @@ data class YunaStoredData(
     val overlaySizeScale: Float = 1.0f,
     val overlayOpacity: Float = 1.0f,
     val overlayPosXFraction: Float = 0.78f,
-    val overlayPosYFraction: Float = 0.72f
+    val overlayPosYFraction: Float = 0.72f,
+    val overlayCalmMode: Boolean = false,
+    val overlayClimbObjects: Boolean = false,
+    val voiceSettings: VoiceSettingsState = VoiceSettingsState(),
+    val startedOfflineInAuto: Boolean = false
 )
 
 class YunaPreferencesRepository(private val context: Context) {
@@ -105,6 +113,10 @@ class YunaPreferencesRepository(private val context: Context) {
         val OVERLAY_OPACITY = floatPreferencesKey("overlay_opacity")
         val OVERLAY_POS_X = floatPreferencesKey("overlay_pos_x_fraction")
         val OVERLAY_POS_Y = floatPreferencesKey("overlay_pos_y_fraction")
+        val OVERLAY_CALM_MODE = booleanPreferencesKey("overlay_calm_mode")
+        val OVERLAY_CLIMB_OBJECTS = booleanPreferencesKey("overlay_climb_objects")
+        val VOICE_SETTINGS_META = stringPreferencesKey("voice_settings_meta_json")
+        val STARTED_OFFLINE_IN_AUTO = booleanPreferencesKey("started_offline_in_auto")
     }
 
     val storedData: Flow<YunaStoredData> = context.yunaDataStore.data.map { prefs ->
@@ -143,7 +155,11 @@ class YunaPreferencesRepository(private val context: Context) {
             overlaySizeScale = (prefs[Keys.OVERLAY_SIZE_SCALE] ?: 1.0f).coerceIn(0.6f, 1.4f),
             overlayOpacity = (prefs[Keys.OVERLAY_OPACITY] ?: 1.0f).coerceIn(0.35f, 1.0f),
             overlayPosXFraction = (prefs[Keys.OVERLAY_POS_X] ?: 0.78f).coerceIn(0f, 1f),
-            overlayPosYFraction = (prefs[Keys.OVERLAY_POS_Y] ?: 0.72f).coerceIn(0f, 1f)
+            overlayPosYFraction = (prefs[Keys.OVERLAY_POS_Y] ?: 0.72f).coerceIn(0f, 1f),
+            overlayCalmMode = prefs[Keys.OVERLAY_CALM_MODE] ?: false,
+            overlayClimbObjects = prefs[Keys.OVERLAY_CLIMB_OBJECTS] ?: false,
+            voiceSettings = decodeVoiceSettings(prefs[Keys.VOICE_SETTINGS_META].orEmpty()),
+            startedOfflineInAuto = prefs[Keys.STARTED_OFFLINE_IN_AUTO] ?: false
         )
     }
 
@@ -256,6 +272,12 @@ class YunaPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun saveStartedOfflineInAuto(startedOffline: Boolean) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.STARTED_OFFLINE_IN_AUTO] = startedOffline
+        }
+    }
+
     suspend fun saveWakeWordEnabled(enabled: Boolean) {
         context.yunaDataStore.edit { prefs ->
             prefs[Keys.WAKE_WORD_ENABLED] = enabled
@@ -311,9 +333,27 @@ class YunaPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun saveOverlayCalmMode(enabled: Boolean) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.OVERLAY_CALM_MODE] = enabled
+        }
+    }
+
+    suspend fun saveOverlayClimbObjects(enabled: Boolean) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.OVERLAY_CLIMB_OBJECTS] = enabled
+        }
+    }
+
     suspend fun saveVoiceCuteness(offset: Float) {
         context.yunaDataStore.edit { prefs ->
             prefs[Keys.VOICE_CUTENESS] = offset.coerceIn(-0.14f, 0.22f)
+        }
+    }
+
+    suspend fun saveVoiceSettings(settings: VoiceSettingsState) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.VOICE_SETTINGS_META] = encodeVoiceSettings(settings)
         }
     }
 
@@ -340,6 +380,7 @@ class YunaPreferencesRepository(private val context: Context) {
     suspend fun clearChatHistory() {
         context.yunaDataStore.edit { prefs ->
             prefs.remove(Keys.CHAT_HISTORY)
+            prefs.remove(Keys.STARTED_OFFLINE_IN_AUTO)
         }
     }
 
@@ -348,6 +389,7 @@ class YunaPreferencesRepository(private val context: Context) {
             prefs.remove(Keys.USER_NAME)
             prefs.remove(Keys.USER_PREFS)
             prefs.remove(Keys.CHAT_HISTORY)
+            prefs.remove(Keys.STARTED_OFFLINE_IN_AUTO)
         }
     }
 
@@ -360,6 +402,9 @@ class YunaPreferencesRepository(private val context: Context) {
                 .put("text", msg.text)
                 .put("ts", msg.timestampMs)
                 .put("screen", msg.hasScreenAttachment)
+            if (!msg.modelLabel.isNullOrBlank()) {
+                obj.put("model", msg.modelLabel)
+            }
             array.put(obj)
         }
         return array.toString()
@@ -375,13 +420,15 @@ class YunaPreferencesRepository(private val context: Context) {
                     val sender = runCatching {
                         MessageSender.valueOf(obj.optString("sender", MessageSender.YUNA.name))
                     }.getOrDefault(MessageSender.YUNA)
+                    val model = obj.optString("model").takeIf { it.isNotBlank() }
                     add(
                         ChatMessage(
                             id = obj.optString("id"),
                             sender = sender,
                             text = obj.optString("text"),
                             timestampMs = obj.optLong("ts", System.currentTimeMillis()),
-                            hasScreenAttachment = obj.optBoolean("screen", false)
+                            hasScreenAttachment = obj.optBoolean("screen", false),
+                            modelLabel = model
                         )
                     )
                 }
@@ -494,7 +541,7 @@ class YunaPreferencesRepository(private val context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    // Stores only non-secret provider names, model IDs, and custom base URL — NEVER API keys.
+    // Stores only non-secret provider names, model IDs, brain mode, private mode, custom base URL, and local model file metadata — NEVER API keys.
     private fun encodeAiModelsMeta(state: AiModelsState): String {
         val configsObj = JSONObject()
         AiProvider.entries.forEach { provider ->
@@ -506,10 +553,17 @@ class YunaPreferencesRepository(private val context: Context) {
                     .put("baseUrl", if (provider.requiresCustomBaseUrl) cfg.customBaseUrl else "")
             )
         }
+        val onDeviceObj = JSONObject()
+            .put("fileName", state.onDevice.fileName)
+            .put("filePath", state.onDevice.filePath)
+            .put("fileSizeBytes", state.onDevice.fileSizeBytes)
         return JSONObject()
             .put("quick", state.quickProvider.id)
             .put("hard", state.hardProvider.id)
+            .put("brainMode", state.brainMode.id)
+            .put("privateMode", state.privateModeEnabled)
             .put("configs", configsObj)
+            .put("onDevice", onDeviceObj)
             .toString()
     }
 
@@ -519,6 +573,8 @@ class YunaPreferencesRepository(private val context: Context) {
             val obj = JSONObject(json)
             val quick = AiProvider.fromId(obj.optString("quick"))
             val hard = AiProvider.fromId(obj.optString("hard"))
+            val brainMode = AiBrainMode.fromId(obj.optString("brainMode"))
+            val privateMode = obj.optBoolean("privateMode", false)
             val cfgObj = obj.optJSONObject("configs")
             val configs = AiProvider.entries.associateWith { provider ->
                 val item = cfgObj?.optJSONObject(provider.id)
@@ -533,10 +589,19 @@ class YunaPreferencesRepository(private val context: Context) {
                     customBaseUrl = baseUrl
                 )
             }
+            val odObj = obj.optJSONObject("onDevice")
+            val onDevice = com.example.model.OnDeviceModelState(
+                fileName = odObj?.optString("fileName").orEmpty(),
+                filePath = odObj?.optString("filePath").orEmpty(),
+                fileSizeBytes = odObj?.optLong("fileSizeBytes", 0L)?.coerceAtLeast(0L) ?: 0L
+            )
             AiModelsState(
                 quickProvider = quick,
                 hardProvider = hard,
-                configs = configs
+                brainMode = brainMode,
+                privateModeEnabled = privateMode,
+                configs = configs,
+                onDevice = onDevice
             )
         }.getOrDefault(AiModelsState())
     }
@@ -625,5 +690,83 @@ class YunaPreferencesRepository(private val context: Context) {
                 }
             }
         }.getOrDefault(emptyList())
+    }
+
+    private fun encodeVoiceSettings(s: VoiceSettingsState): String {
+        val piperArr = JSONArray()
+        for (v in s.importedPiperVoices) {
+            piperArr.put(
+                JSONObject()
+                    .put("id", v.id)
+                    .put("name", v.name)
+                    .put("modelFile", v.modelFileName)
+                    .put("sampleRate", v.sampleRate)
+                    .put("lang", v.language)
+                    .put("speakers", v.numSpeakers)
+                    .put("size", v.totalSizeBytes)
+                    .put("dir", v.dirPath)
+            )
+        }
+        val hiddenArr = JSONArray()
+        s.hiddenVoiceIds.forEach { hiddenArr.put(it) }
+        return JSONObject()
+            .put("selectedVoiceId", s.selectedVoiceId)
+            .put("selectedPhoneEngine", s.selectedPhoneEngine)
+            .put("speed", s.speed.toDouble())
+            .put("pitch", s.pitch.toDouble())
+            .put("stylePrompt", s.stylePrompt.take(160))
+            .put("elevenCustomId", s.elevenLabsCustomVoiceId.take(80))
+            .put("elevenCustomName", s.elevenLabsCustomVoiceName.take(60))
+            .put("hiddenVoiceIds", hiddenArr)
+            .put("piperVoices", piperArr)
+            .toString()
+    }
+
+    private fun decodeVoiceSettings(json: String): VoiceSettingsState {
+        if (json.isBlank()) return VoiceSettingsState()
+        return runCatching {
+            val o = JSONObject(json)
+            val hidden = mutableSetOf<String>()
+            o.optJSONArray("hiddenVoiceIds")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    arr.optString(i).takeIf { it.isNotBlank() }?.let { hidden.add(it) }
+                }
+            }
+            val piperList = buildList {
+                o.optJSONArray("piperVoices")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optJSONObject(i) ?: continue
+                        val id = item.optString("id")
+                        val dir = item.optString("dir")
+                        val modelFile = item.optString("modelFile")
+                        if (id.isNotBlank() && dir.isNotBlank() && modelFile.isNotBlank()) {
+                            add(
+                                ImportedPiperVoice(
+                                    id = id,
+                                    name = item.optString("name").ifBlank { "Piper Voice" },
+                                    modelFileName = modelFile,
+                                    sampleRate = item.optInt("sampleRate", 22050).coerceIn(8000, 48000),
+                                    language = item.optString("lang").ifBlank { "en" },
+                                    numSpeakers = item.optInt("speakers", 1).coerceAtLeast(1),
+                                    totalSizeBytes = item.optLong("size", 0L).coerceAtLeast(0L),
+                                    dirPath = dir
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+            VoiceSettingsState(
+                selectedVoiceId = o.optString("selectedVoiceId").ifBlank { VoicePresets.PHONE_DEFAULT_ID },
+                selectedPhoneEngine = o.optString("selectedPhoneEngine"),
+                speed = o.optDouble("speed", 1.0).toFloat().coerceIn(0.6f, 1.6f),
+                pitch = o.optDouble("pitch", 1.0).toFloat().coerceIn(0.7f, 1.5f),
+                stylePrompt = o.optString("stylePrompt", "soft, cheerful, calm").take(160),
+                elevenLabsCustomVoiceId = o.optString("elevenCustomId"),
+                elevenLabsCustomVoiceName = o.optString("elevenCustomName"),
+                hiddenVoiceIds = hidden,
+                importedPiperVoices = piperList
+            )
+        }.getOrDefault(VoiceSettingsState())
     }
 }

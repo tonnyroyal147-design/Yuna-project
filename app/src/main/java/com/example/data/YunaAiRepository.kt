@@ -6,6 +6,7 @@ import com.example.model.ChatMessage
 import com.example.model.MemoryKind
 import com.example.model.MemorySuggestion
 import com.example.model.MessageSender
+import com.example.model.YunaClockContext
 import com.example.model.YunaExpression
 import com.example.model.YunaMemory
 import com.example.model.YunaMode
@@ -55,7 +56,9 @@ class YunaAiRepository {
         builder.append("[MOOD:HAPPY], [MOOD:THINKING], [MOOD:SURPRISED], [MOOD:SLEEPY], or [MOOD:TALKING]. ")
         builder.append("If the user explicitly shares a new personal fact to remember (their name, nickname, favorite game, hobby, or study goal), ")
         builder.append("optionally append [MEM_NAME:TheirName] or [MEM_PREF:short fact under 5 words] at the very end. Do not invent facts. ")
-        builder.append("Active mode instruction: ").append(mode.promptGuidance)
+        builder.append("Active mode instruction: ").append(mode.promptGuidance).append(' ')
+        builder.append(YunaClockContext.MASTER_SAFETY_RULES).append(' ')
+        builder.append(YunaClockContext.formatCurrentLine())
         if (memory.userName.isNotBlank()) {
             builder.append(" The user prefers to be called ").append(memory.userName.trim()).append(".")
         }
@@ -129,16 +132,21 @@ class YunaAiRepository {
         return false
     }
 
+    data class GeminiStreamResult(
+        val rawText: String,
+        val usedModel: String
+    )
+
     private suspend fun <R> executeWithFailover(
         mode: YunaMode,
         memory: YunaMemory,
-        action: suspend (GenerativeModel) -> R
+        action: suspend (GenerativeModel, String) -> R
     ): R {
         val persona = composePersona(mode, memory)
         val primary = buildModel(PRIMARY_MODEL, ThinkingLevel.LOW, persona)
         val backup = buildModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, persona)
         try {
-            return withTimeout(FIRST_TIMEOUT_MS) { action(primary) }
+            return withTimeout(FIRST_TIMEOUT_MS) { action(primary, PRIMARY_MODEL) }
         } catch (timeout: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
             Log.w(TAG, "Primary model timed out, switching to fallback", timeout)
@@ -148,7 +156,7 @@ class YunaAiRepository {
             if (!shouldRetryOnFallback(err)) throw err
             Log.w(TAG, "Primary model transient failure, switching to fallback", err)
         }
-        return withTimeout(SECOND_TIMEOUT_MS) { action(backup) }
+        return withTimeout(SECOND_TIMEOUT_MS) { action(backup, FALLBACK_MODEL) }
     }
 
     suspend fun streamReply(
@@ -158,7 +166,23 @@ class YunaAiRepository {
         memory: YunaMemory,
         screenFrame: Bitmap? = null,
         onPartial: (String) -> Unit
-    ): String {
+    ): String = streamReplyWithModel(
+        history = history,
+        userMessage = userMessage,
+        mode = mode,
+        memory = memory,
+        screenFrame = screenFrame,
+        onPartial = onPartial
+    ).rawText
+
+    suspend fun streamReplyWithModel(
+        history: List<ChatMessage>,
+        userMessage: String,
+        mode: YunaMode,
+        memory: YunaMemory,
+        screenFrame: Bitmap? = null,
+        onPartial: (String) -> Unit
+    ): GeminiStreamResult {
         val turns = history
             .filterNot { it.isError }
             .takeLast(18)
@@ -167,16 +191,17 @@ class YunaAiRepository {
                 content(role) { text(entry.text) }
             }
 
+        val timedMessage = YunaClockContext.wrapUserMessageForModel(userMessage)
         val payload = content("user") {
             if (screenFrame != null) {
                 image(screenFrame)
-                text("Attached is the user's current shared screen. $userMessage")
+                text("Attached is the user's current shared screen. $timedMessage")
             } else {
-                text(userMessage)
+                text(timedMessage)
             }
         }
 
-        return executeWithFailover(mode, memory) { model ->
+        return executeWithFailover(mode, memory) { model, usedModel ->
             val session = model.startChat(history = turns)
             val result = StringBuilder()
             session.sendMessageStream(payload).collect { part ->
@@ -189,7 +214,10 @@ class YunaAiRepository {
                     }
                 }
             }
-            result.toString().trim()
+            GeminiStreamResult(
+                rawText = result.toString().trim(),
+                usedModel = usedModel
+            )
         }
     }
 }

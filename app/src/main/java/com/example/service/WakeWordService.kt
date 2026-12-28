@@ -26,20 +26,21 @@ import android.os.PowerManager
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
+import com.example.voice.YunaTtsRouter
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.data.AiKeyStore
 import com.example.data.AiProviderClient
+import com.example.data.OnDeviceLiteRtRepository
 import com.example.data.YunaAiRepository
 import com.example.data.YunaPreferencesRepository
+import com.example.model.AiBrainRouter
 import com.example.model.AiFeatureCapability
 import com.example.model.AiProvider
-import com.example.model.AiProviderCapabilities
 import com.example.model.AiTaskSlot
+import com.example.model.BrainRouteDecision
 import com.example.wake.DeviceActionExecutor
 import com.example.wake.LockScreenGuard
 import com.example.wake.OfflineCommandRouter
@@ -126,8 +127,7 @@ class WakeWordService : Service() {
     private var listenJob: Job? = null
     private var audioRecord: AudioRecord? = null
     private var speechRecognizer: SpeechRecognizer? = null
-    private var tts: TextToSpeech? = null
-    private var ttsReady = false
+    private var ttsRouter: YunaTtsRouter? = null
     private var pauseOnLowBattery = true
     private var pausedByBattery = false
     private var batteryReceiverRegistered = false
@@ -372,15 +372,27 @@ class WakeWordService : Service() {
 
     private suspend fun captureSingleCommandWithSpeechRecognizer(): String? {
         val resultDeferred = CompletableDeferred<String?>()
-        val offline = !DeviceActionExecutor.isOnline(this)
+        val stored = runCatching { prefsRepo.storedData.first() }.getOrNull()
+        val privateMode = stored?.aiModels?.privateModeEnabled == true
+        val offline = privateMode || !DeviceActionExecutor.isOnline(this)
         mainHandler.post {
-            if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-                resultDeferred.complete(null)
-                return@post
+            val rec: SpeechRecognizer? = if (privateMode) {
+                val onDeviceOk = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(this) }.getOrDefault(false)
+                if (!onDeviceOk) {
+                    resultDeferred.complete(null)
+                    return@post
+                }
+                SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+            } else {
+                if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+                    resultDeferred.complete(null)
+                    return@post
+                }
+                SpeechRecognizer.createSpeechRecognizer(this)
             }
             runCatching { speechRecognizer?.destroy() }
-            val rec = SpeechRecognizer.createSpeechRecognizer(this)
-            speechRecognizer = rec
+            speechRecognizer = rec ?: return@post
             rec.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {}
                 override fun onBeginningOfSpeech() {}
@@ -437,95 +449,109 @@ class WakeWordService : Service() {
             )
         }
 
-        // Everything else requires internet and routes to the user's chosen AI model.
-        if (!DeviceActionExecutor.isOnline(this)) {
-            return "I'm offline right now, so I can't answer that without internet. I can still help with time, battery, flashlight, timers, alarms, reminders, or music."
-        }
-
         val stored = prefsRepo.storedData.first()
         val aiModels = stored.aiModels
         val isHard = spoken.length > 140 || spoken.contains("explain", ignoreCase = true)
         val slot = if (isHard) AiTaskSlot.HARD_TASKS else AiTaskSlot.QUICK_CHAT
-        val provider = if (isHard) aiModels.hardProvider else aiModels.quickProvider
-        val model = aiModels.effectiveModel(slot)
+        val isOnline = DeviceActionExecutor.isOnline(this)
+        val decision = AiBrainRouter.resolveRoute(
+            aiModels = aiModels,
+            taskSlot = slot,
+            isOnline = isOnline,
+            startedOfflineInAuto = stored.startedOfflineInAuto,
+            hasImageAttachment = false,
+            requestedCapabilities = listOf(AiFeatureCapability.VOICE),
+            allowOnlineOnce = false,
+            forceGemini = false,
+            forceOnDevice = false
+        )
 
-        // Do not silently fall back to Gemini if chosen provider doesn't support voice requests.
-        if (provider != AiProvider.GEMINI) {
-            val unsupported = AiProviderCapabilities.unsupportedFor(
-                provider = provider,
-                modelId = model,
-                requested = listOf(AiFeatureCapability.VOICE)
-            )
-            if (unsupported.isNotEmpty()) {
-                return "${getString(provider.labelRes)} doesn't support voice requests. Open Yuna to switch to Gemini if you'd like."
-            }
-        }
-
-        return runCatching {
-            val raw = if (provider == AiProvider.GEMINI && !aiKeyStore.hasKey(AiProvider.GEMINI)) {
-                aiRepo.streamReply(
-                    history = stored.messages.takeLast(6),
-                    userMessage = spoken,
-                    mode = stored.selectedMode,
-                    memory = stored.memory,
-                    screenFrame = null,
-                    onPartial = {}
-                )
-            } else {
-                val key = aiKeyStore.getKey(provider).orEmpty()
-                if (key.isBlank()) {
-                    return "No API key is saved for ${getString(provider.labelRes)}. Open Settings to add one."
+        return when (decision) {
+            is BrainRouteDecision.Blocked -> decision.message
+            is BrainRouteDecision.AskOnlineConfirmation -> {
+                if (decision.startedOfflineWarning) {
+                    "This conversation started offline. Open Yuna to confirm before sending online."
+                } else {
+                    "You're in On-device mode. Open Yuna to confirm before sending this request online."
                 }
-                aiClient.generateReply(
-                    provider = provider,
-                    rawBaseUrl = aiModels.effectiveBaseUrl(provider),
-                    modelName = model,
-                    apiKey = key,
-                    mode = stored.selectedMode,
-                    memory = stored.memory,
-                    history = stored.messages.takeLast(6),
-                    userMessage = spoken,
-                    screenFrame = null
-                )
             }
-            aiRepo.parseReplyTags(raw).cleanText.ifBlank { "I didn't get a reply. Try again in a moment." }
-        }.getOrElse {
-            "I couldn't reach your AI model right now. Please check your connection."
+            is BrainRouteDecision.AskGeminiFallback -> {
+                "${getString(decision.provider.labelRes)} doesn't support voice requests. Open Yuna to switch to Gemini if you'd like."
+            }
+            is BrainRouteDecision.ExecuteOnDevice -> {
+                val modelPath = aiModels.onDevice.filePath
+                val localRepo = OnDeviceLiteRtRepository(applicationContext)
+                if (!localRepo.hasExistingModel(modelPath)) {
+                    return "No on-device model is imported yet. Open AI Models in Yuna to import a .litertlm file."
+                }
+                if (decision.markStartedOffline) {
+                    prefsRepo.saveStartedOfflineInAuto(true)
+                }
+                try {
+                    val raw = localRepo.streamReply(
+                        modelPath = modelPath,
+                        mode = stored.selectedMode,
+                        memory = stored.memory,
+                        history = stored.messages.takeLast(4),
+                        userMessage = spoken,
+                        onPartial = {}
+                    )
+                    aiRepo.parseReplyTags(raw).cleanText.ifBlank { "I didn't get a reply. Try again in a moment." }
+                } catch (_: Exception) {
+                    "I couldn't run your on-device model right now. Open Yuna to check it."
+                } finally {
+                    localRepo.unloadBlocking()
+                }
+            }
+            is BrainRouteDecision.ExecuteCloud -> {
+                val provider = decision.provider
+                val model = decision.modelName
+                runCatching {
+                    val raw = if (provider == AiProvider.GEMINI && !aiKeyStore.hasKey(AiProvider.GEMINI)) {
+                        aiRepo.streamReply(
+                            history = stored.messages.takeLast(6),
+                            userMessage = spoken,
+                            mode = stored.selectedMode,
+                            memory = stored.memory,
+                            screenFrame = null,
+                            onPartial = {}
+                        )
+                    } else {
+                        val key = aiKeyStore.getKey(provider).orEmpty()
+                        if (key.isBlank()) {
+                            return "No API key is saved for ${getString(provider.labelRes)}. Open Settings to add one."
+                        }
+                        aiClient.generateReply(
+                            provider = provider,
+                            rawBaseUrl = aiModels.effectiveBaseUrl(provider),
+                            modelName = model,
+                            apiKey = key,
+                            mode = stored.selectedMode,
+                            memory = stored.memory,
+                            history = stored.messages.takeLast(6),
+                            userMessage = spoken,
+                            screenFrame = null
+                        )
+                    }
+                    aiRepo.parseReplyTags(raw).cleanText.ifBlank { "I didn't get a reply. Try again in a moment." }
+                }.getOrElse {
+                    "I couldn't reach your AI model right now. Please check your connection."
+                }
+            }
         }
     }
 
     private fun initTts() {
-        tts = TextToSpeech(applicationContext) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                val res = tts?.setLanguage(Locale.US)
-                ttsReady = res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED
-                tts?.setPitch(1.22f)
-                tts?.setSpeechRate(1.03f)
-            }
-        }
+        ttsRouter = YunaTtsRouter(applicationContext)
     }
 
     private suspend fun speakAndAwait(text: String) {
-        if (!ttsReady) return
-        val done = CompletableDeferred<Unit>()
-        val utteranceId = UUID.randomUUID().toString()
-        mainHandler.post {
-            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(id: String?) {}
-                override fun onDone(id: String?) {
-                    if (id == utteranceId && !done.isCompleted) done.complete(Unit)
-                }
-                @Deprecated("Deprecated in Java")
-                override fun onError(id: String?) {
-                    if (!done.isCompleted) done.complete(Unit)
-                }
-                override fun onError(id: String?, errorCode: Int) {
-                    if (!done.isCompleted) done.complete(Unit)
-                }
-            })
-            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
-        }
-        withTimeoutOrNull(15_000L) { done.await() }
+        val router = ttsRouter ?: return
+        val stored = runCatching { prefsRepo.storedData.first() }.getOrNull()
+        val settings = stored?.voiceSettings ?: com.example.model.VoiceSettingsState()
+        val privateMode = stored?.aiModels?.privateModeEnabled == true
+        router.setPrivateMode(privateMode)
+        router.speakAndAwait(text = text, settings = settings, privateMode = privateMode)
     }
 
     private fun acquireWakeLock() {
@@ -571,8 +597,8 @@ class WakeWordService : Service() {
         mainHandler.post {
             runCatching { speechRecognizer?.destroy() }
             speechRecognizer = null
-            runCatching { tts?.stop() }
         }
+        runCatching { ttsRouter?.stop() }
         if (fromNotification) {
             WakeWordStateHolder.notifyStoppedFromNotification()
         } else {
@@ -584,10 +610,8 @@ class WakeWordService : Service() {
 
     override fun onDestroy() {
         stopAllAndFinish(fromNotification = false)
-        mainHandler.post {
-            runCatching { tts?.shutdown() }
-            tts = null
-        }
+        ttsRouter?.release()
+        ttsRouter = null
         scope.cancel()
         super.onDestroy()
     }

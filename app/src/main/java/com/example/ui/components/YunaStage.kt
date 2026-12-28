@@ -268,11 +268,17 @@ fun YunaStage(
         var bubbleSize by remember { mutableStateOf(IntSize.Zero) }
         var showRadialMenu by remember { mutableStateOf(false) }
 
+        val reactionPose = tempReactionPose
+        val isThinkingNow = expression == YunaExpression.THINKING
+        val isActivelyBusy = isTalking || isListening || isThinkingNow || expression == YunaExpression.SURPRISED
         val activePose = when {
             isDragged -> YunaCompanionPose.DANGLING
             isSleeping -> YunaCompanionPose.SLEEPING
+            isListening || isThinkingNow -> YunaCompanionPose.IDLE
+            isFocusBuddyActive && !isTalking -> YunaCompanionPose.SITTING
+            isTalking || expression == YunaExpression.TALKING -> YunaCompanionPose.WAVING
             isIdleLeaning -> YunaCompanionPose.WAVING
-            tempReactionPose != null -> tempReactionPose!!
+            reactionPose != null -> reactionPose
             isFocusBuddyActive -> YunaCompanionPose.SITTING
             else -> companionPose
         }
@@ -354,6 +360,8 @@ fun YunaStage(
             isDragged,
             isTalking,
             isListening,
+            isThinkingNow,
+            isFocusBuddyActive,
             isMusicDancing,
             isIdleLeaning,
             vrmState.useVrmMode,
@@ -361,10 +369,10 @@ fun YunaStage(
             maxX,
             groundedY
         ) {
-            if (vrmState.useVrmMode || isDragged || isSleeping || isTalking || isListening || isMusicDancing || isIdleLeaning) {
+            if (vrmState.useVrmMode || isDragged || isSleeping || isTalking || isListening || isThinkingNow || isMusicDancing || isIdleLeaning) {
                 return@LaunchedEffect
             }
-            if (!autoWalkEnabled || (maxX - minX) < with(density) { 18.dp.toPx() }) {
+            if (isFocusBuddyActive || !autoWalkEnabled || (maxX - minX) < with(density) { 18.dp.toPx() }) {
                 companionPose = YunaCompanionPose.SITTING
                 return@LaunchedEffect
             }
@@ -482,7 +490,7 @@ fun YunaStage(
                         .semantics {
                             stateDescription = when {
                                 isIdleLeaning && !isDragged && !isSleeping -> "LEANING_WAVE"
-                                isMusicDancing && !isDragged && !isSleeping && tempReactionPose == null -> "DANCING"
+                                isMusicDancing && !isDragged && !isSleeping && !isActivelyBusy && !isFocusBuddyActive && tempReactionPose == null -> "DANCING"
                                 else -> activePose.name
                             }
                         }

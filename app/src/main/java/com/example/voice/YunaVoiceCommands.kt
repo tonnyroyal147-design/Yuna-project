@@ -15,6 +15,7 @@ sealed interface YunaVoiceCommand {
     data object ResetFocusTimer : YunaVoiceCommand
     data object Sleep : YunaVoiceCommand
     data object Wake : YunaVoiceCommand
+    data object ReadScreen : YunaVoiceCommand
     data class SetHandsFree(val enabled: Boolean) : YunaVoiceCommand
 }
 
@@ -109,6 +110,12 @@ object YunaVoiceCommands {
 
             norm == "wake up" || norm == "wake up yuna" || norm == "hey yuna" || norm == "hi yuna" ->
                 YunaVoiceCommand.Wake
+
+            // One-shot screen reading
+            norm.contains("on my screen") || norm.contains("read my screen") ||
+                norm.contains("explain my screen") || norm.contains("look at my screen") ||
+                norm.contains("describe my screen") || norm.contains("see my screen") ->
+                YunaVoiceCommand.ReadScreen
 
             else -> null
         }

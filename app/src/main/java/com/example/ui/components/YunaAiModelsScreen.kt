@@ -31,11 +31,17 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.OfflineBolt
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WifiTethering
@@ -47,10 +53,12 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -70,13 +78,17 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.OnDeviceModelUtils
+import com.example.model.AiBrainMode
 import com.example.model.AiFeatureCapability
 import com.example.model.AiModelsState
 import com.example.model.AiProvider
 import com.example.model.AiProviderCapabilities
 import com.example.model.AiTaskSlot
 import com.example.model.AiUrlValidator
+import com.example.model.OnDeviceModelState
 import com.example.model.PendingGeminiFallbackPrompt
+import com.example.model.PendingOnlineSendPrompt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -91,6 +103,12 @@ fun YunaAiModelsScreen(
     onDeleteApiKey: (AiProvider) -> Unit,
     onLoadModels: (AiProvider, String?) -> Unit,
     onTestConnection: (AiProvider, String?) -> Unit,
+    onImportOnDeviceModel: () -> Unit = {},
+    onLoadAndTestOnDeviceModel: () -> Unit = {},
+    onUnloadOnDeviceModel: () -> Unit = {},
+    onDeleteOnDeviceModel: () -> Unit = {},
+    onSelectBrainMode: (AiBrainMode) -> Unit = {},
+    onTogglePrivateMode: (Boolean) -> Unit = {},
     initialSelectedProvider: AiProvider = aiModels.quickProvider
 ) {
     BackHandler(onBack = onClose)
@@ -154,6 +172,30 @@ fun YunaAiModelsScreen(
                         color = MaterialTheme.colorScheme.onBackground,
                         modifier = Modifier.weight(1f)
                     )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (aiModels.privateModeEnabled) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                        modifier = Modifier.testTag("ai_header_mode_badge")
+                    ) {
+                        Text(
+                            text = if (aiModels.privateModeEnabled) {
+                                stringResource(R.string.ai_private_mode_active_badge)
+                            } else {
+                                stringResource(aiModels.brainMode.labelRes)
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (aiModels.privateModeEnabled) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
                 }
 
                 // Security guarantee banner
@@ -245,6 +287,16 @@ fun YunaAiModelsScreen(
                 }
 
                 // Active provider configuration card
+                if (selectedProvider.isOnDevice) {
+                    OnDeviceProviderCard(
+                        onDevice = aiModels.onDevice,
+                        supportedCaps = supportedCaps,
+                        onImportModel = onImportOnDeviceModel,
+                        onLoadAndTest = onLoadAndTestOnDeviceModel,
+                        onUnload = onUnloadOnDeviceModel,
+                        onDelete = onDeleteOnDeviceModel
+                    )
+                } else {
                 Surface(
                     shape = RoundedCornerShape(22.dp),
                     color = MaterialTheme.colorScheme.surface,
@@ -312,7 +364,7 @@ fun YunaAiModelsScreen(
                             }
                         }
 
-                        // Custom HTTPS Base URL field
+                        // Custom HTTPS Base URL field + NVIDIA NIM preset
                         if (selectedProvider.requiresCustomBaseUrl) {
                             OutlinedTextField(
                                 value = cfg.customBaseUrl,
@@ -332,6 +384,31 @@ fun YunaAiModelsScreen(
                                     .fillMaxWidth()
                                     .testTag("ai_base_url_input")
                             )
+                            if (selectedProvider == AiProvider.CUSTOM) {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    FilterChip(
+                                        selected = cfg.customBaseUrl.trim().removeSuffix("/") == AiProvider.NVIDIA_NIM_BASE_URL,
+                                        onClick = {
+                                            onUpdateBaseUrl(AiProvider.CUSTOM, AiProvider.NVIDIA_NIM_BASE_URL)
+                                            if (cfg.modelName.isBlank()) {
+                                                onUpdateModelName(AiProvider.CUSTOM, AiProvider.NVIDIA_DEFAULT_MODEL)
+                                            }
+                                        },
+                                        label = {
+                                            Text(
+                                                text = stringResource(R.string.ai_nvidia_preset_chip),
+                                                maxLines = 1
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("ai_nvidia_preset_chip")
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.ai_nvidia_preset_hint),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         }
 
                         // API Key field (masked by default with 48dp show/hide toggle)
@@ -452,12 +529,13 @@ fun YunaAiModelsScreen(
                                 .testTag("ai_model_name_input")
                         )
 
+                        val cloudBlocked = aiModels.privateModeEnabled || aiModels.brainMode == AiBrainMode.OFFLINE
                         if (selectedProvider.supportsListModels) {
                             OutlinedButton(
                                 onClick = {
                                     onLoadModels(selectedProvider, apiKeyDraft.trim().ifBlank { null })
                                 },
-                                enabled = !cfg.isLoadingModels,
+                                enabled = !cfg.isLoadingModels && !cloudBlocked,
                                 shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -565,7 +643,7 @@ fun YunaAiModelsScreen(
                             onClick = {
                                 onTestConnection(selectedProvider, apiKeyDraft.trim().ifBlank { null })
                             },
-                            enabled = !cfg.isTesting,
+                            enabled = !cfg.isTesting && !cloudBlocked,
                             shape = RoundedCornerShape(16.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -632,6 +710,114 @@ fun YunaAiModelsScreen(
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+                }
+
+                // Brain Mode + Private Mode controls
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(14.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.ai_brain_mode_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                        ) {
+                            AiBrainMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = mode == aiModels.brainMode,
+                                    enabled = !aiModels.privateModeEnabled,
+                                    onClick = { onSelectBrainMode(mode) },
+                                    label = {
+                                        Text(
+                                            text = stringResource(mode.labelRes),
+                                            maxLines = 1
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("ai_brain_mode_${mode.id}")
+                                )
+                            }
+                        }
+                        val brainDescRes = when {
+                            aiModels.privateModeEnabled -> R.string.ai_private_mode_desc
+                            aiModels.brainMode == AiBrainMode.ONLINE -> R.string.ai_brain_mode_online_desc
+                            aiModels.brainMode == AiBrainMode.OFFLINE -> R.string.ai_brain_mode_offline_desc
+                            else -> R.string.ai_brain_mode_auto_desc
+                        }
+                        Text(
+                            text = stringResource(brainDescRes),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Security,
+                                contentDescription = null,
+                                tint = if (aiModels.privateModeEnabled) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.ai_private_mode_title),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (aiModels.privateModeEnabled) {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            modifier = Modifier.testTag("ai_private_mode_badge")
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.ai_private_mode_active_badge),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = stringResource(R.string.ai_private_mode_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = aiModels.privateModeEnabled,
+                                onCheckedChange = onTogglePrivateMode,
+                                modifier = Modifier.testTag("ai_private_mode_switch")
+                            )
                         }
                     }
                 }
@@ -733,6 +919,467 @@ fun GeminiFallbackDialog(
                 modifier = Modifier.testTag("gemini_fallback_cancel")
             ) {
                 Text(stringResource(R.string.ai_gemini_offer_cancel))
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OnDeviceProviderCard(
+    onDevice: OnDeviceModelState,
+    supportedCaps: Set<AiFeatureCapability>,
+    onImportModel: () -> Unit,
+    onLoadAndTest: () -> Unit,
+    onUnload: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val isBusy = onDevice.isCopying || onDevice.isLoading
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        tonalElevation = 1.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("ai_ondevice_card")
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(16.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(R.string.ai_provider_on_device),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.testTag("ai_ondevice_no_key_badge")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.OfflineBolt,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.ai_ondevice_no_key_badge),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = stringResource(R.string.ai_ondevice_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            // File + Storage summary
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("ai_ondevice_storage_info")
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Memory,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (onDevice.hasModel) {
+                                onDevice.fileName
+                            } else {
+                                stringResource(R.string.ai_ondevice_no_model)
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (onDevice.isLoaded) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.ai_ondevice_loaded_badge),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Storage,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.ai_ondevice_file_size_label,
+                                    if (onDevice.hasModel) OnDeviceModelUtils.formatBytes(onDevice.fileSizeBytes) else "—"
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            text = stringResource(
+                                R.string.ai_ondevice_free_storage_label,
+                                OnDeviceModelUtils.formatBytes(onDevice.freeStorageBytes)
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            // Copy / Load progress
+            if (isBusy) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val label = if (onDevice.isCopying) {
+                        onDevice.statusMessage ?: stringResource(
+                            R.string.ai_ondevice_copying,
+                            (onDevice.copyProgress * 100).toInt().coerceIn(0, 100)
+                        )
+                    } else {
+                        onDevice.statusMessage ?: stringResource(R.string.ai_ondevice_loading)
+                    }
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    if (onDevice.isCopying && onDevice.copyProgress > 0f) {
+                        LinearProgressIndicator(
+                            progress = { onDevice.copyProgress.coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("ai_ondevice_progress_bar")
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("ai_ondevice_progress_bar")
+                        )
+                    }
+                }
+            }
+
+            // Import / Replace model button
+            Button(
+                onClick = onImportModel,
+                enabled = !isBusy,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("ai_ondevice_import_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.FolderOpen,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = stringResource(
+                        if (onDevice.hasModel) R.string.ai_ondevice_replace_button
+                        else R.string.ai_ondevice_import_button
+                    ),
+                    maxLines = 1
+                )
+            }
+
+            // Load / Test, Unload memory, Delete model
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedButton(
+                    onClick = onLoadAndTest,
+                    enabled = onDevice.hasModel && !isBusy,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("ai_ondevice_load_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.ai_ondevice_load_button),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onUnload,
+                    enabled = onDevice.isLoaded && !isBusy,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("ai_ondevice_unload_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.ai_ondevice_unload_button),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            if (onDevice.hasModel) {
+                OutlinedButton(
+                    onClick = onDelete,
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ai_ondevice_delete_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.ai_ondevice_delete_button), maxLines = 1)
+                }
+            }
+
+            // Clear error message banner
+            onDevice.errorMessage?.let { err ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ai_ondevice_error_text")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
+                }
+            }
+
+            // Status message banner when not busy and no error
+            if (!isBusy && onDevice.errorMessage == null && !onDevice.statusMessage.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ai_ondevice_status_text")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = onDevice.statusMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+            }
+
+            // Capability badges
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = stringResource(R.string.ai_cap_supported_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    AiFeatureCapability.entries.forEach { cap ->
+                        val supported = cap in supportedCaps
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (supported) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                            },
+                            modifier = Modifier.testTag("ai_cap_badge_${cap.name.lowercase()}")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (supported) Icons.Rounded.CheckCircle else Icons.Rounded.RemoveCircleOutline,
+                                    contentDescription = null,
+                                    tint = if (supported) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = stringResource(cap.labelRes),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (supported) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Text(
+                text = stringResource(R.string.ai_ondevice_idle_note),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+fun OnlineSendConfirmDialog(
+    prompt: PendingOnlineSendPrompt,
+    onSendOnline: () -> Unit,
+    onKeepOnDevice: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val targetLabel = stringResource(prompt.targetProvider.labelRes)
+    val modelDisplay = prompt.targetModel.ifBlank { "default model" }
+
+    AlertDialog(
+        onDismissRequest = onCancel,
+        modifier = Modifier.testTag("online_send_dialog"),
+        title = {
+            Text(text = stringResource(R.string.ai_online_confirm_title))
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = stringResource(
+                        if (prompt.startedOfflineWarning) {
+                            R.string.ai_online_confirm_offline_origin_body
+                        } else {
+                            R.string.ai_online_confirm_body
+                        },
+                        prompt.reasonLabel,
+                        targetLabel,
+                        modelDisplay
+                    )
+                )
+                if (prompt.canAnswerOnDevice) {
+                    OutlinedButton(
+                        onClick = onKeepOnDevice,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("online_send_keep_local")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.OfflineBolt,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.ai_online_confirm_keep_local))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onSendOnline,
+                modifier = Modifier.testTag("online_send_confirm")
+            ) {
+                Text(stringResource(R.string.ai_online_confirm_send))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onCancel,
+                modifier = Modifier.testTag("online_send_cancel")
+            ) {
+                Text(stringResource(R.string.ai_online_confirm_cancel))
             }
         }
     )

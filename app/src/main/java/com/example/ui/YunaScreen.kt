@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.game.YunaGameType
+import com.example.model.AiBrainMode
 import com.example.model.AiProvider
 import com.example.model.AiResponseState
 import com.example.model.YunaAccessory
@@ -69,7 +70,10 @@ import com.example.model.OutreachEmailDraft
 import com.example.model.OutreachEmailDrafter
 import com.example.model.OutreachLead
 import com.example.ui.components.GeminiFallbackDialog
+import com.example.ui.components.OnlineSendConfirmDialog
+import com.example.model.VoiceProfile
 import com.example.ui.components.YunaAiModelsScreen
+import com.example.ui.components.YunaVoiceScreen
 import com.example.ui.components.YunaAvatar
 import com.example.ui.components.YunaChatPanel
 import com.example.ui.components.YunaFocusStatusPill
@@ -172,6 +176,25 @@ fun YunaScreen(
     onSnackShown: () -> Unit,
     onOpenAiModels: () -> Unit = {},
     onCloseAiModels: () -> Unit = {},
+    onOpenVoice: () -> Unit = {},
+    onCloseVoice: () -> Unit = {},
+    onSelectVoiceProfile: (VoiceProfile) -> Unit = {},
+    onPreviewVoiceProfile: (VoiceProfile) -> Unit = {},
+    onStopVoicePreview: () -> Unit = {},
+    onDeleteVoiceProfile: (VoiceProfile) -> Unit = {},
+    onRestoreHiddenVoices: () -> Unit = {},
+    onSelectPhoneTtsEngine: (String) -> Unit = {},
+    onDownloadMorePhoneVoices: () -> Unit = {},
+    onRefreshPhoneVoices: () -> Unit = {},
+    onVoiceSpeedChange: (Float) -> Unit = {},
+    onVoicePitchChange: (Float) -> Unit = {},
+    onVoiceStyleChange: (String) -> Unit = {},
+    onSaveElevenLabsKey: (String) -> Unit = {},
+    onDeleteElevenLabsKey: () -> Unit = {},
+    onSaveCustomElevenVoice: (String, String) -> Unit = { _, _ -> },
+    onImportPiperFolder: () -> Unit = {},
+    onImportPiperZip: () -> Unit = {},
+    onDismissVoiceFallbackNotice: () -> Unit = {},
     onSelectQuickProvider: (AiProvider) -> Unit = {},
     onSelectHardProvider: (AiProvider) -> Unit = {},
     onUpdateProviderModelName: (AiProvider, String) -> Unit = { _, _ -> },
@@ -182,6 +205,15 @@ fun YunaScreen(
     onTestProviderConnection: (AiProvider, String?) -> Unit = { _, _ -> },
     onAcceptGeminiFallback: () -> Unit = {},
     onDismissGeminiFallback: () -> Unit = {},
+    onImportOnDeviceModel: () -> Unit = {},
+    onLoadAndTestOnDeviceModel: () -> Unit = {},
+    onUnloadOnDeviceModel: () -> Unit = {},
+    onDeleteOnDeviceModel: () -> Unit = {},
+    onAcceptSendOnline: () -> Unit = {},
+    onKeepOnDevice: () -> Unit = {},
+    onDismissOnlineSendPrompt: () -> Unit = {},
+    onSelectBrainMode: (AiBrainMode) -> Unit = {},
+    onTogglePrivateMode: (Boolean) -> Unit = {},
     onToggleWakeWord: (Boolean) -> Unit = {},
     onWakeWordSensitivityChange: (Float) -> Unit = {},
     onToggleWakeWordLowBattery: (Boolean) -> Unit = {},
@@ -207,7 +239,10 @@ fun YunaScreen(
     onDismissEmailDraft: () -> Unit = {},
     onDeleteOutreachLead: (String) -> Unit = {},
     onOverlaySizeChange: (Float) -> Unit = {},
-    onOverlayOpacityChange: (Float) -> Unit = {}
+    onOverlayOpacityChange: (Float) -> Unit = {},
+    onCalmModeChange: (Boolean) -> Unit = {},
+    onClimbObjectsChange: (Boolean) -> Unit = {},
+    onOpenAccessibilitySettings: () -> Unit = {}
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val propPulse = remember { Animatable(0f) }
@@ -618,6 +653,7 @@ fun YunaScreen(
             onToggleVoiceReplies = onToggleVoiceReplies,
             onAddWidgetClick = onAddWidgetClick,
             onOpenAiModels = onOpenAiModels,
+            onOpenVoice = onOpenVoice,
             onToggleWakeWord = onToggleWakeWord,
             onWakeWordSensitivityChange = onWakeWordSensitivityChange,
             onToggleWakeWordLowBattery = onToggleWakeWordLowBattery,
@@ -626,6 +662,9 @@ fun YunaScreen(
             onToggleFloatingOverlay = onPopOutClick,
             onOverlaySizeChange = onOverlaySizeChange,
             onOverlayOpacityChange = onOverlayOpacityChange,
+            onCalmModeChange = onCalmModeChange,
+            onClimbObjectsChange = onClimbObjectsChange,
+            onOpenAccessibilitySettings = onOpenAccessibilitySettings,
             onClearChat = onClearChat,
             onForgetMe = onForgetMe
         )
@@ -642,7 +681,37 @@ fun YunaScreen(
             onSaveApiKey = onSaveProviderApiKey,
             onDeleteApiKey = onDeleteProviderApiKey,
             onLoadModels = onLoadProviderModels,
-            onTestConnection = onTestProviderConnection
+            onTestConnection = onTestProviderConnection,
+            onImportOnDeviceModel = onImportOnDeviceModel,
+            onLoadAndTestOnDeviceModel = onLoadAndTestOnDeviceModel,
+            onUnloadOnDeviceModel = onUnloadOnDeviceModel,
+            onDeleteOnDeviceModel = onDeleteOnDeviceModel,
+            onSelectBrainMode = onSelectBrainMode,
+            onTogglePrivateMode = onTogglePrivateMode
+        )
+    }
+
+    if (state.showVoiceScreen) {
+        YunaVoiceScreen(
+            voiceSettings = state.voiceSettings,
+            onClose = onCloseVoice,
+            onSelectVoice = onSelectVoiceProfile,
+            onPreviewVoice = onPreviewVoiceProfile,
+            onStopPreview = onStopVoicePreview,
+            onDeleteVoice = onDeleteVoiceProfile,
+            onRestoreHiddenVoices = onRestoreHiddenVoices,
+            onSelectPhoneEngine = onSelectPhoneTtsEngine,
+            onDownloadMorePhoneVoices = onDownloadMorePhoneVoices,
+            onRefreshPhoneVoices = onRefreshPhoneVoices,
+            onSpeedChange = onVoiceSpeedChange,
+            onPitchChange = onVoicePitchChange,
+            onStylePromptChange = onVoiceStyleChange,
+            onSaveElevenLabsKey = onSaveElevenLabsKey,
+            onDeleteElevenLabsKey = onDeleteElevenLabsKey,
+            onSaveCustomElevenVoice = onSaveCustomElevenVoice,
+            onImportPiperFolder = onImportPiperFolder,
+            onImportPiperZip = onImportPiperZip,
+            onDismissFallbackNotice = onDismissVoiceFallbackNotice
         )
     }
 
@@ -651,6 +720,15 @@ fun YunaScreen(
             prompt = prompt,
             onUseGemini = onAcceptGeminiFallback,
             onCancel = onDismissGeminiFallback
+        )
+    }
+
+    state.pendingOnlineSendPrompt?.let { prompt ->
+        OnlineSendConfirmDialog(
+            prompt = prompt,
+            onSendOnline = onAcceptSendOnline,
+            onKeepOnDevice = onKeepOnDevice,
+            onCancel = onDismissOnlineSendPrompt
         )
     }
 
@@ -727,7 +805,7 @@ private fun YunaTopBar(
     modifier: Modifier = Modifier
 ) {
     val statusDotColor = when {
-        state.isSharingScreen -> MaterialTheme.colorScheme.tertiary
+        state.isLookingAtScreen || state.isSharingScreen -> MaterialTheme.colorScheme.tertiary
         state.isListening -> MaterialTheme.colorScheme.secondary
         state.isSleeping -> MaterialTheme.colorScheme.outline
         else -> MaterialTheme.colorScheme.primary
@@ -735,7 +813,7 @@ private fun YunaTopBar(
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Start,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = modifier.fillMaxWidth()
     ) {
         // Brand & active mode badge (right-side controls live in the 3-button dock & More menu)
@@ -762,13 +840,39 @@ private fun YunaTopBar(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = stringResource(state.selectedMode.labelRes),
+                        text = if (state.aiModels.privateModeEnabled) {
+                            "${stringResource(state.selectedMode.labelRes)} • ${stringResource(R.string.ai_private_mode_active_badge)}"
+                        } else {
+                            stringResource(state.selectedMode.labelRes)
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (state.aiModels.privateModeEnabled) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
+        }
+
+        if (state.isLookingAtScreen) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.tertiaryContainer,
+                tonalElevation = 3.dp,
+                modifier = Modifier.testTag("looking_at_screen_badge")
+            ) {
+                Text(
+                    text = stringResource(R.string.screen_looking_status),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                )
             }
         }
     }

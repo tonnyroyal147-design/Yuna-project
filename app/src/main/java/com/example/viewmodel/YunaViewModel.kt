@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
@@ -16,12 +17,16 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AiKeyStore
 import com.example.data.AiProviderClient
+import com.example.data.OnDeviceLiteRtRepository
+import com.example.data.OnDeviceModelUtils
 import com.example.data.WeatherBriefingClient
 import com.example.data.YunaAiRepository
 import com.example.data.YunaPreferencesRepository
 import com.example.game.ActiveGameState
 import com.example.game.YunaGameType
 import com.example.game.YunaMiniGames
+import com.example.model.AiBrainMode
+import com.example.model.AiBrainRouter
 import com.example.model.AiFeatureCapability
 import com.example.model.AiModelsState
 import com.example.model.AiProvider
@@ -30,6 +35,7 @@ import com.example.model.AiProviderConfig
 import com.example.model.AiResponseState
 import com.example.model.AiTaskSlot
 import com.example.model.AiUrlValidator
+import com.example.model.BrainRouteDecision
 import com.example.model.ChatMessage
 import com.example.model.DailyMood
 import com.example.model.DailyTask
@@ -39,6 +45,7 @@ import com.example.model.OutreachEmailDraft
 import com.example.model.OutreachEmailDrafter
 import com.example.model.OutreachLead
 import com.example.model.PendingGeminiFallbackPrompt
+import com.example.model.PendingOnlineSendPrompt
 import com.example.model.FocusPhase
 import com.example.model.FocusTimerState
 import com.example.model.GameStats
@@ -63,14 +70,22 @@ import com.example.service.FloatingYunaService
 import com.example.service.FloatingYunaStateHolder
 import com.example.service.ScreenCaptureService
 import com.example.service.ScreenFrameHolder
+import com.example.service.ScreenLedgeHolder
 import com.example.service.VoiceAssistantManager
 import com.example.service.WakeWordService
 import com.example.service.YunaFolderSyncManager
 import com.example.service.YunaNotificationHelper
 import com.example.service.YunaReminderReceiver
 import com.example.service.YunaTouchReactions
+import com.example.voice.OnlineTtsSynthesizer
+import com.example.voice.PiperVoiceValidator
 import com.example.voice.YunaVoiceCommand
 import com.example.voice.YunaVoiceCommands
+import com.example.model.VoicePresets
+import com.example.model.VoiceProfile
+import com.example.model.VoiceSettingsState
+import com.example.model.VoiceSource
+import com.example.wake.DeviceActionExecutor
 import com.example.wake.VoskWakeWordEngine
 import com.example.wake.WakeWordRuntimeStatus
 import com.example.wake.WakeWordStateHolder
@@ -107,24 +122,34 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
     private val aiRepo = YunaAiRepository()
     private val aiKeyStore by lazy { AiKeyStore(getApplication()) }
     private val aiProviderClient = AiProviderClient()
+    private val onDeviceRepo by lazy { OnDeviceLiteRtRepository(getApplication()) }
     private val weatherClient = WeatherBriefingClient()
     private val folderSync = YunaFolderSyncManager(application)
 
     private val _uiState = MutableStateFlow(YunaUiState())
     val uiState: StateFlow<YunaUiState> = _uiState.asStateFlow()
 
+    private val _readScreenRequestSeq = MutableStateFlow(0L)
+    val readScreenRequestSeq: StateFlow<Long> = _readScreenRequestSeq.asStateFlow()
+
+    @Volatile
+    private var pendingOneShotBitmap: Bitmap? = null
+
     private var expressionResetJob: Job? = null
     private var idleLeanJob: Job? = null
     private var inactivitySleepJob: Job? = null
     private var speechBubbleHideJob: Job? = null
     private var activeAiJob: Job? = null
+    private var onDeviceIdleUnloadJob: Job? = null
     private var focusTimerJob: Job? = null
     private var autoRelistenJob: Job? = null
     private var activeSpeechExpression: YunaExpression = YunaExpression.TALKING
     private val commandSeq = AtomicLong(1L)
     internal var idleLeanTimeoutMs: Long = IDLE_LEAN_WAVE_TIMEOUT_MS
     internal var inactivityTimeoutMs: Long = INACTIVITY_SLEEP_TIMEOUT_MS
+    internal var onDeviceIdleTimeoutMs: Long = 120_000L // 2 minutes idle -> free LiteRT-LM memory
     internal var speechBubbleTimeoutMs: Long = SPEECH_BUBBLE_TIMEOUT_MS
+    internal var isOnlineCheck: () -> Boolean = { DeviceActionExecutor.isOnline(getApplication()) }
 
     private val tapLines = listOf(
         "Hehe, hi! Need a hand?",
@@ -218,6 +243,22 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                     vrmState = state.vrmState.copy(voiceVolume = 0f)
                 )
             }
+        },
+        onFallbackNotice = { notice ->
+            _uiState.update { state ->
+                state.copy(voiceSettings = state.voiceSettings.copy(lastFallbackNotice = notice))
+            }
+            showSnack(notice)
+        },
+        onPhoneCatalogLoaded = { engines, voices ->
+            _uiState.update { state ->
+                state.copy(
+                    voiceSettings = state.voiceSettings.copy(
+                        installedEngines = engines,
+                        phoneVoices = voices
+                    )
+                )
+            }
         }
     )
 
@@ -238,6 +279,13 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                 listOf(ChatMessage(sender = MessageSender.YUNA, text = greetingText))
             }
             voiceManager.setVoiceCutenessOffset(saved.voiceCutenessOffset)
+            voiceManager.setPrivateMode(saved.aiModels.privateModeEnabled)
+            val syncedVoiceSettings = saved.voiceSettings.copy(
+                elevenLabsKeySaved = runCatching {
+                    aiKeyStore.hasNamedKey(OnlineTtsSynthesizer.ELEVEN_KEY_SLOT)
+                }.getOrDefault(false)
+            )
+            voiceManager.updateVoiceSettings(syncedVoiceSettings)
             val todayKey = todayDayKey()
             val syncedMood = saved.moodCheckIn.copy(
                 todayDayKey = todayKey,
@@ -248,12 +296,22 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                 } else null,
                 streakDays = computeActiveStreak(saved.moodCheckIn.lastCheckInDay, saved.moodCheckIn.streakDays)
             )
+            val storedOnDevice = saved.aiModels.onDevice
+            val onDeviceExists = onDeviceRepo.hasExistingModel(storedOnDevice.filePath)
+            val syncedOnDevice = storedOnDevice.copy(
+                fileName = if (onDeviceExists) storedOnDevice.fileName else "",
+                filePath = if (onDeviceExists) storedOnDevice.filePath else "",
+                fileSizeBytes = if (onDeviceExists) java.io.File(storedOnDevice.filePath).length() else 0L,
+                freeStorageBytes = onDeviceRepo.freeStorageBytes(),
+                isLoaded = onDeviceExists && onDeviceRepo.isModelLoaded(storedOnDevice.filePath)
+            )
             val syncedAiModels = saved.aiModels.copy(
                 configs = AiProvider.entries.associateWith { provider ->
                     saved.aiModels.configFor(provider).copy(
                         hasSavedKey = hasSavedKeySafe(provider)
                     )
-                }
+                },
+                onDevice = syncedOnDevice
             )
             _uiState.update {
                 it.copy(
@@ -279,6 +337,7 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                     reminders = saved.reminders,
                     avatarScalePreset = saved.avatarScalePreset,
                     aiModels = syncedAiModels,
+                    startedOfflineInAuto = saved.startedOfflineInAuto,
                     wakeWordEnabled = saved.wakeWordEnabled,
                     wakeWordSensitivity = saved.wakeWordSensitivity,
                     wakeWordPauseLowBattery = saved.wakeWordPauseLowBattery,
@@ -289,15 +348,22 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                     weatherSnapshot = WeatherSnapshot(cityLabel = saved.briefingCity),
                     overlaySizeScale = saved.overlaySizeScale,
                     overlayOpacity = saved.overlayOpacity,
+                    calmModeEnabled = saved.overlayCalmMode,
+                    climbObjectsEnabled = saved.overlayClimbObjects,
+                    voiceSettings = syncedVoiceSettings,
                     speechBubble = welcomeBubble
                 )
             }
+            ScreenLedgeHolder.setClimbingEnabled(saved.overlayClimbObjects)
             FloatingYunaStateHolder.update {
                 it.copy(
                     sizeScale = saved.overlaySizeScale,
                     opacity = saved.overlayOpacity,
                     posXFraction = saved.overlayPosXFraction,
                     posYFraction = saved.overlayPosYFraction,
+                    calmModeEnabled = saved.overlayCalmMode,
+                    chibiModeEnabled = saved.chibiModeEnabled,
+                    climbObjectsEnabled = saved.overlayClimbObjects,
                     outfit = saved.selectedOutfit,
                     autoWalkEnabled = saved.autoWalkEnabled
                 )
@@ -332,6 +398,25 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             ScreenFrameHolder.hasFrame.collect { hasFrame ->
                 _uiState.update { it.copy(hasScreenFrame = hasFrame) }
+            }
+        }
+        viewModelScope.launch {
+            ScreenFrameHolder.isLooking.collect { looking ->
+                _uiState.update { it.copy(isLookingAtScreen = looking) }
+            }
+        }
+        viewModelScope.launch {
+            ScreenFrameHolder.oneShotFrameSeq.collect { seq ->
+                if (seq > 0L) {
+                    val bmp = ScreenFrameHolder.consumeOneShotFrameAndClear()
+                    if (bmp != null) {
+                        val prompt = buildScreenQuestionPrompt(_uiState.value.selectedMode)
+                        analyzeOneShotScreenshot(bmp, prompt, forceGemini = false)
+                    } else {
+                        ScreenFrameHolder.setLooking(false)
+                        FloatingYunaService.setLookingAtScreen(getApplication(), false)
+                    }
+                }
             }
         }
         // Lightweight zero-permission music playback check for gentle dance reaction
@@ -382,13 +467,20 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+        viewModelScope.launch {
+            ScreenLedgeHolder.isServiceConnected.collect { connected ->
+                _uiState.update { it.copy(ledgeServiceConnected = connected) }
+            }
+        }
     }
 
     fun sendMessage(
         rawText: String,
         includeScreenHint: Boolean = false,
         forceGemini: Boolean = false,
-        fromVoice: Boolean = false
+        fromVoice: Boolean = false,
+        allowOnlineOnce: Boolean = false,
+        forceOnDevice: Boolean = false
     ) {
         val text = rawText.trim()
         if (text.isBlank()) return
@@ -398,6 +490,7 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         voiceManager.stopSpeaking()
 
         val stateBefore = _uiState.value
+        val app = getApplication<Application>()
 
         // Handle short local voice / typed commands immediately without hitting the network
         val localCommand = YunaVoiceCommands.parse(text)
@@ -406,39 +499,90 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        val screenBitmap = if (stateBefore.isSharingScreen) {
+        val allowScreenAttached = stateBefore.isSharingScreen &&
+            !forceOnDevice &&
+            !stateBefore.aiModels.privateModeEnabled &&
+            stateBefore.aiModels.brainMode != AiBrainMode.OFFLINE
+        val screenBitmap = if (allowScreenAttached) {
             ScreenFrameHolder.getLatestFrameCopy()
         } else null
+        val hasImageAttachment = screenBitmap != null || (includeScreenHint && stateBefore.isSharingScreen)
 
         val taskSlot = resolveTaskSlot(stateBefore.selectedMode, text)
-        val activeProvider = if (forceGemini) {
-            AiProvider.GEMINI
-        } else if (taskSlot == AiTaskSlot.HARD_TASKS) {
-            stateBefore.aiModels.hardProvider
-        } else {
-            stateBefore.aiModels.quickProvider
-        }
-        val activeModel = stateBefore.aiModels.effectiveModel(taskSlot)
         val requestedCaps = detectRequestedCapabilities(
             text = text,
-            hasImage = screenBitmap != null || (includeScreenHint && stateBefore.isSharingScreen),
+            hasImage = hasImageAttachment,
             fromVoice = fromVoice
         )
 
-        if (!forceGemini && activeProvider != AiProvider.GEMINI && requestedCaps.isNotEmpty()) {
-            val unsupported = AiProviderCapabilities.unsupportedFor(
-                provider = activeProvider,
-                modelId = activeModel,
-                requested = requestedCaps
-            )
-            if (unsupported.isNotEmpty()) {
+        val isOnline = isOnlineCheck()
+        val decision = AiBrainRouter.resolveRoute(
+            aiModels = stateBefore.aiModels,
+            taskSlot = taskSlot,
+            isOnline = isOnline,
+            startedOfflineInAuto = stateBefore.startedOfflineInAuto,
+            hasImageAttachment = hasImageAttachment,
+            requestedCapabilities = requestedCaps,
+            allowOnlineOnce = allowOnlineOnce,
+            forceGemini = forceGemini,
+            forceOnDevice = forceOnDevice
+        )
+
+        val activeProvider: AiProvider
+        val activeModel: String
+        var markStartedOffline = false
+        var approveOfflineOriginOnline = false
+
+        when (decision) {
+            is BrainRouteDecision.Blocked -> {
+                screenBitmap?.recycle()
+                val userMsg = ChatMessage(sender = MessageSender.USER, text = text)
+                val replyMsg = ChatMessage(
+                    sender = MessageSender.YUNA,
+                    text = decision.message,
+                    modelLabel = "On-device · Guard"
+                )
+                val updated = stateBefore.messages + userMsg + replyMsg
+                _uiState.update {
+                    it.copy(
+                        isSleeping = false,
+                        messages = updated,
+                        aiState = AiResponseState.Idle,
+                        expression = YunaExpression.THINKING,
+                        speechBubble = shortenBubble(decision.message)
+                    )
+                }
+                scheduleSpeechBubbleHide()
+                scheduleExpressionReset(2400L)
+                viewModelScope.launch { prefsRepo.saveMessages(updated) }
+                return
+            }
+            is BrainRouteDecision.AskOnlineConfirmation -> {
+                screenBitmap?.recycle()
+                _uiState.update {
+                    it.copy(
+                        pendingOnlineSendPrompt = PendingOnlineSendPrompt(
+                            targetProvider = decision.targetProvider,
+                            targetModel = decision.targetModel,
+                            reasonLabel = decision.reasonLabel,
+                            pendingUserMessage = text,
+                            pendingIncludeScreenHint = includeScreenHint,
+                            isVoiceRequest = fromVoice,
+                            canAnswerOnDevice = decision.canAnswerOnDevice,
+                            startedOfflineWarning = decision.startedOfflineWarning
+                        )
+                    )
+                }
+                return
+            }
+            is BrainRouteDecision.AskGeminiFallback -> {
                 screenBitmap?.recycle()
                 _uiState.update {
                     it.copy(
                         pendingGeminiOffer = PendingGeminiFallbackPrompt(
-                            unsupportedFeatures = unsupported,
-                            provider = activeProvider,
-                            modelName = activeModel,
+                            unsupportedFeatures = decision.unsupportedFeatures,
+                            provider = decision.provider,
+                            modelName = decision.modelName,
                             pendingUserMessage = text,
                             pendingIncludeScreenHint = includeScreenHint,
                             isVoiceRequest = fromVoice
@@ -447,12 +591,33 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 return
             }
+            is BrainRouteDecision.ExecuteOnDevice -> {
+                activeProvider = AiProvider.ON_DEVICE
+                activeModel = stateBefore.aiModels.onDevice.fileName
+                    .ifBlank { AiProvider.ON_DEVICE.defaultQuickModel }
+                markStartedOffline = decision.markStartedOffline
+            }
+            is BrainRouteDecision.ExecuteCloud -> {
+                activeProvider = decision.provider
+                activeModel = decision.modelName
+                if (allowOnlineOnce && stateBefore.startedOfflineInAuto) {
+                    approveOfflineOriginOnline = true
+                }
+            }
+        }
+
+        if (markStartedOffline && !stateBefore.startedOfflineInAuto) {
+            _uiState.update { it.copy(startedOfflineInAuto = true) }
+            viewModelScope.launch { prefsRepo.saveStartedOfflineInAuto(true) }
+        } else if (approveOfflineOriginOnline) {
+            _uiState.update { it.copy(startedOfflineInAuto = false) }
+            viewModelScope.launch { prefsRepo.saveStartedOfflineInAuto(false) }
         }
 
         val userMsg = ChatMessage(
             sender = MessageSender.USER,
             text = text,
-            hasScreenAttachment = screenBitmap != null || (includeScreenHint && stateBefore.isSharingScreen)
+            hasScreenAttachment = hasImageAttachment
         )
         val historySnapshot = stateBefore.messages
         val updatedMessages = historySnapshot + userMsg
@@ -467,15 +632,55 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                 messages = updatedMessages,
                 aiState = AiResponseState.Thinking,
                 expression = YunaExpression.THINKING,
-                speechBubble = if (screenBitmap != null) "Let me peek at your screen…" else "Hmm, thinking…"
+                speechBubble = when {
+                    activeProvider.isOnDevice -> "Thinking on-device…"
+                    screenBitmap != null -> "Let me peek at your screen…"
+                    else -> "Hmm, thinking…"
+                }
             )
         }
 
-        val useBuiltInGemini = forceGemini || (activeProvider == AiProvider.GEMINI && !hasSavedKeySafe(AiProvider.GEMINI))
+        val useBuiltInGemini = !activeProvider.isOnDevice &&
+            (forceGemini || (activeProvider == AiProvider.GEMINI && !hasSavedKeySafe(AiProvider.GEMINI)))
         activeAiJob = viewModelScope.launch {
             try {
-                val rawReply = if (useBuiltInGemini) {
-                    aiRepo.streamReply(
+                var actualUsedModel = activeModel
+                val rawReply = if (activeProvider.isOnDevice) {
+                    val modelPath = stateBefore.aiModels.onDevice.filePath
+                    if (modelPath.isBlank() || !onDeviceRepo.hasExistingModel(modelPath)) {
+                        throw IllegalStateException("No .litertlm model imported yet. Open Settings → AI Models → On-device to import one.")
+                    }
+                    onDeviceIdleUnloadJob?.cancel()
+                    val replyText = onDeviceRepo.streamReply(
+                        modelPath = modelPath,
+                        mode = stateBefore.selectedMode,
+                        memory = stateBefore.memory,
+                        history = historySnapshot,
+                        userMessage = text,
+                        onPartial = { partial ->
+                            if (partial.isNotBlank()) {
+                                _uiState.update { current ->
+                                    current.copy(
+                                        aiState = AiResponseState.Streaming(partial),
+                                        expression = YunaExpression.TALKING,
+                                        speechBubble = shortenBubble(partial),
+                                        aiModels = current.aiModels.copy(
+                                            onDevice = current.aiModels.onDevice.copy(
+                                                isLoaded = true,
+                                                isLoading = false,
+                                                errorMessage = null
+                                            )
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    )
+                    updateOnDeviceState { it.copy(isLoaded = true, isLoading = false, errorMessage = null) }
+                    scheduleOnDeviceIdleUnload()
+                    replyText
+                } else if (useBuiltInGemini) {
+                    val geminiResult = aiRepo.streamReplyWithModel(
                         history = historySnapshot,
                         userMessage = text,
                         mode = stateBefore.selectedMode,
@@ -493,10 +698,12 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         }
                     )
+                    actualUsedModel = geminiResult.usedModel
+                    geminiResult.rawText
                 } else {
                     val key = runCatching { aiKeyStore.getKey(activeProvider) }.getOrNull().orEmpty()
                     if (key.isBlank()) {
-                        throw IllegalStateException("No API key saved for ${getApplication<Application>().getString(activeProvider.labelRes)}. Open Settings → AI Models to add one.")
+                        throw IllegalStateException("No API key saved for ${app.getString(activeProvider.labelRes)}. Open Settings → AI Models to add one.")
                     }
                     val baseUrl = stateBefore.aiModels.effectiveBaseUrl(activeProvider)
                     aiProviderClient.generateReply(
@@ -517,7 +724,15 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                     throw IllegalStateException("Yuna returned an empty reply.")
                 }
 
-                val yunaMsg = ChatMessage(sender = MessageSender.YUNA, text = reply)
+                val modelBadge = AiBrainRouter.formatModelBadge(
+                    providerLabel = app.getString(activeProvider.labelRes),
+                    modelId = actualUsedModel
+                )
+                val yunaMsg = ChatMessage(
+                    sender = MessageSender.YUNA,
+                    text = reply,
+                    modelLabel = modelBadge
+                )
                 val finalList = updatedMessages + yunaMsg
                 val detectedExpr = parsed.mood ?: detectReplyExpression(reply, stateBefore.selectedMode)
                 activeSpeechExpression = detectedExpr
@@ -590,17 +805,283 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun askAboutScreen() {
-        if (!_uiState.value.isSharingScreen) {
-            showSnack("Tap Share screen first so Yuna can see!")
+        val state = _uiState.value
+        if (state.aiModels.privateModeEnabled) {
+            showSnack("Private mode is ON — screen reading stays strictly on device and won't send screenshots online.")
             return
         }
-        val prompt = when (_uiState.value.selectedMode) {
-            YunaMode.GAMING -> "Give me a quick tip or observation about what's happening on my screen right now."
-            YunaMode.STUDY -> "Help me understand or summarize what's on my screen right now."
-            YunaMode.WORK -> "Spot anything useful or suggest a quick next step for what's on my screen."
-            YunaMode.CHAT -> "What do you see on my screen? Give a playful, helpful comment!"
+        if (state.aiModels.brainMode == AiBrainMode.OFFLINE) {
+            showSnack("Offline mode is active — switch Brain mode to Auto or Online to ask about your screen.")
+            return
         }
-        sendMessage(prompt, includeScreenHint = true)
+        if (!state.isSharingScreen) {
+            requestReadScreen()
+            return
+        }
+        sendMessage(buildScreenQuestionPrompt(state.selectedMode), includeScreenHint = true)
+    }
+
+    fun requestReadScreen() {
+        recordUserActivity(wakeIfSleeping = true)
+        val state = _uiState.value
+        if (state.aiModels.privateModeEnabled) {
+            val note = "Private mode is on — screen reading stays strictly on this device, and cloud image vision is blocked."
+            _uiState.update { it.copy(speechBubble = shortenBubble(note)) }
+            scheduleSpeechBubbleHide()
+            showSnack(note)
+            return
+        }
+        if (state.aiModels.brainMode == AiBrainMode.OFFLINE) {
+            val note = "Offline mode won't send screenshots online. Switch Brain mode to Auto or Online to inspect your screen."
+            _uiState.update { it.copy(speechBubble = shortenBubble(note)) }
+            scheduleSpeechBubbleHide()
+            showSnack(note)
+            return
+        }
+        _readScreenRequestSeq.update { it + 1L }
+    }
+
+    fun captureScreenOnce(resultCode: Int, data: Intent) {
+        val state = _uiState.value
+        if (state.aiModels.privateModeEnabled || state.aiModels.brainMode == AiBrainMode.OFFLINE) {
+            showSnack("Private or Offline mode blocked screen capture upload.")
+            return
+        }
+        _uiState.update {
+            it.copy(
+                isLookingAtScreen = true,
+                expression = YunaExpression.THINKING,
+                speechBubble = "Looking at your screen…"
+            )
+        }
+        FloatingYunaService.setLookingAtScreen(getApplication(), true)
+        ScreenCaptureService.captureOnce(getApplication(), resultCode, data)
+    }
+
+    private fun buildScreenQuestionPrompt(mode: YunaMode): String = when (mode) {
+        YunaMode.GAMING -> "Give me a quick tip or observation about what's happening on my screen right now."
+        YunaMode.STUDY -> "Help me understand or summarize what's on my screen right now."
+        YunaMode.WORK -> "Spot anything useful or suggest a quick next step for what's on my screen."
+        YunaMode.CHAT -> "What do you see on my screen? Give a clear, helpful explanation!"
+    }
+
+    private fun analyzeOneShotScreenshot(
+        screenBitmap: Bitmap,
+        prompt: String,
+        forceGemini: Boolean,
+        allowOnlineOnce: Boolean = false
+    ) {
+        val stateBefore = _uiState.value
+        val app = getApplication<Application>()
+
+        if (stateBefore.aiModels.privateModeEnabled || stateBefore.aiModels.brainMode == AiBrainMode.OFFLINE) {
+            if (!screenBitmap.isRecycled) screenBitmap.recycle()
+            ScreenFrameHolder.setLooking(false)
+            FloatingYunaService.setLookingAtScreen(app, false)
+            _uiState.update { it.copy(isLookingAtScreen = false) }
+            showSnack("Screen image discarded — Private or Offline mode keeps everything on-device.")
+            return
+        }
+
+        val activeProvider = if (forceGemini) AiProvider.GEMINI else stateBefore.aiModels.hardProvider
+        val activeModel = if (forceGemini) {
+            stateBefore.aiModels.configFor(AiProvider.GEMINI).modelName.ifBlank { AiProvider.GEMINI.defaultQuickModel }
+        } else {
+            stateBefore.aiModels.effectiveModel(AiTaskSlot.HARD_TASKS)
+        }
+        val usingOnDevice = stateBefore.aiModels.quickProvider.isOnDevice || activeProvider.isOnDevice
+        val askOfflineOrigin = !forceGemini && !allowOnlineOnce &&
+            stateBefore.aiModels.brainMode == AiBrainMode.AUTO &&
+            stateBefore.startedOfflineInAuto
+
+        if (!forceGemini && !allowOnlineOnce && (usingOnDevice || askOfflineOrigin)) {
+            // Never silently send screenshots online when On-device mode or offline-origin thread is active.
+            val targetProvider = if (activeProvider.isOnDevice) AiProvider.GEMINI else activeProvider
+            val targetModel = if (activeProvider.isOnDevice) {
+                stateBefore.aiModels.configFor(AiProvider.GEMINI).modelName
+                    .ifBlank { AiProvider.GEMINI.defaultQuickModel }
+            } else activeModel
+            clearPendingOneShotBitmap()
+            pendingOneShotBitmap = screenBitmap
+            ScreenFrameHolder.setLooking(false)
+            FloatingYunaService.setLookingAtScreen(app, false)
+            _uiState.update {
+                it.copy(
+                    isLookingAtScreen = false,
+                    pendingOnlineSendPrompt = PendingOnlineSendPrompt(
+                        targetProvider = targetProvider,
+                        targetModel = targetModel,
+                        reasonLabel = if (askOfflineOrigin) "screen image in an offline-started chat" else "screen image",
+                        pendingUserMessage = prompt,
+                        pendingIncludeScreenHint = true,
+                        isScreenshot = true,
+                        canAnswerOnDevice = false,
+                        startedOfflineWarning = askOfflineOrigin
+                    )
+                )
+            }
+            return
+        }
+
+        if (!forceGemini && activeProvider != AiProvider.GEMINI) {
+            val unsupported = AiProviderCapabilities.unsupportedFor(
+                provider = activeProvider,
+                modelId = activeModel,
+                requested = listOf(AiFeatureCapability.IMAGES)
+            )
+            if (unsupported.isNotEmpty()) {
+                // Keep the single screenshot strictly in memory until user confirms or cancels; never silently switch.
+                clearPendingOneShotBitmap()
+                pendingOneShotBitmap = screenBitmap
+                ScreenFrameHolder.setLooking(false)
+                FloatingYunaService.setLookingAtScreen(app, false)
+                _uiState.update {
+                    it.copy(
+                        isLookingAtScreen = false,
+                        pendingGeminiOffer = PendingGeminiFallbackPrompt(
+                            unsupportedFeatures = unsupported,
+                            provider = activeProvider,
+                            modelName = activeModel,
+                            pendingUserMessage = prompt,
+                            pendingIncludeScreenHint = true,
+                            isVoiceRequest = false
+                        )
+                    )
+                }
+                return
+            }
+        }
+
+        if (allowOnlineOnce && stateBefore.startedOfflineInAuto) {
+            _uiState.update { it.copy(startedOfflineInAuto = false) }
+            viewModelScope.launch { prefsRepo.saveStartedOfflineInAuto(false) }
+        }
+
+        activeAiJob?.cancel()
+        voiceManager.stopSpeaking()
+        inactivitySleepJob?.cancel()
+        speechBubbleHideJob?.cancel()
+
+        val userMsg = ChatMessage(
+            sender = MessageSender.USER,
+            text = "What's on my screen?",
+            hasScreenAttachment = true
+        )
+        val historySnapshot = stateBefore.messages
+        val updatedMessages = historySnapshot + userMsg
+
+        ScreenFrameHolder.setLooking(true)
+        FloatingYunaService.setLookingAtScreen(app, true)
+        _uiState.update {
+            it.copy(
+                isSleeping = false,
+                isLookingAtScreen = true,
+                messages = updatedMessages,
+                aiState = AiResponseState.Thinking,
+                expression = YunaExpression.THINKING,
+                speechBubble = "Looking at your screen…"
+            )
+        }
+
+        val useBuiltInGemini = forceGemini || (activeProvider == AiProvider.GEMINI && !hasSavedKeySafe(AiProvider.GEMINI))
+        activeAiJob = viewModelScope.launch {
+            try {
+                var actualUsedModel = activeModel
+                val rawReply = if (useBuiltInGemini) {
+                    val geminiResult = aiRepo.streamReplyWithModel(
+                        history = historySnapshot,
+                        userMessage = prompt,
+                        mode = stateBefore.selectedMode,
+                        memory = stateBefore.memory,
+                        screenFrame = screenBitmap,
+                        onPartial = { partial ->
+                            if (partial.isNotBlank()) {
+                                _uiState.update { current ->
+                                    current.copy(
+                                        aiState = AiResponseState.Streaming(partial),
+                                        expression = YunaExpression.TALKING,
+                                        speechBubble = shortenBubble(partial)
+                                    )
+                                }
+                            }
+                        }
+                    )
+                    actualUsedModel = geminiResult.usedModel
+                    geminiResult.rawText
+                } else {
+                    val key = runCatching { aiKeyStore.getKey(activeProvider) }.getOrNull().orEmpty()
+                    if (key.isBlank()) {
+                        throw IllegalStateException("No API key saved for ${app.getString(activeProvider.labelRes)}. Open Settings → AI Models to add one.")
+                    }
+                    aiProviderClient.generateReply(
+                        provider = activeProvider,
+                        rawBaseUrl = stateBefore.aiModels.effectiveBaseUrl(activeProvider),
+                        modelName = activeModel,
+                        apiKey = key,
+                        mode = stateBefore.selectedMode,
+                        memory = stateBefore.memory,
+                        history = historySnapshot,
+                        userMessage = prompt,
+                        screenFrame = screenBitmap
+                    )
+                }
+                val parsed = aiRepo.parseReplyTags(rawReply)
+                val reply = parsed.cleanText
+                if (reply.isBlank()) {
+                    throw IllegalStateException("Yuna returned an empty reply.")
+                }
+                val modelBadge = AiBrainRouter.formatModelBadge(
+                    providerLabel = app.getString(activeProvider.labelRes),
+                    modelId = actualUsedModel
+                )
+                val yunaMsg = ChatMessage(
+                    sender = MessageSender.YUNA,
+                    text = reply,
+                    modelLabel = modelBadge
+                )
+                val finalList = updatedMessages + yunaMsg
+                val detectedExpr = parsed.mood ?: detectReplyExpression(reply, stateBefore.selectedMode)
+                activeSpeechExpression = detectedExpr
+                _uiState.update {
+                    it.copy(
+                        messages = finalList,
+                        aiState = AiResponseState.Idle,
+                        expression = detectedExpr,
+                        speechBubble = shortenBubble(reply)
+                    )
+                }
+                scheduleSpeechBubbleHide()
+                scheduleInactivitySleep()
+                prefsRepo.saveMessages(finalList)
+                autoSyncFolderIfLinked()
+                if (_uiState.value.voiceRepliesEnabled) {
+                    voiceManager.speak(reply, detectedExpr)
+                } else {
+                    scheduleExpressionReset(2600L)
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (e: Exception) {
+                Log.e(TAG, "One-shot screen explanation failed", e)
+                val errorText = e.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: "Couldn't read the screen right now. Please try again."
+                pushErrorMessage(updatedMessages, errorText)
+            } finally {
+                // Always discard & recycle the screenshot immediately after answering.
+                if (!screenBitmap.isRecycled) screenBitmap.recycle()
+                ScreenFrameHolder.setLooking(false)
+                FloatingYunaService.setLookingAtScreen(app, false)
+                _uiState.update { it.copy(isLookingAtScreen = false) }
+            }
+        }
+    }
+
+    private fun clearPendingOneShotBitmap() {
+        val old = pendingOneShotBitmap
+        pendingOneShotBitmap = null
+        if (old != null && !old.isRecycled) {
+            old.recycle()
+        }
     }
 
     fun selectMode(mode: YunaMode) {
@@ -1202,7 +1683,8 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                 val yunaMsg = ChatMessage(
                     sender = MessageSender.YUNA,
                     text = "Pick a game to play together!",
-                    showsGameCards = true
+                    showsGameCards = true,
+                    modelLabel = "On-device · Local command"
                 )
                 val updated = stateBefore.messages + userMsg + yunaMsg
                 _uiState.update {
@@ -1255,6 +1737,14 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
             }
             YunaVoiceCommand.Wake -> {
                 if (_uiState.value.isSleeping) toggleSleep() else showCommandReply("I'm right here!")
+            }
+            YunaVoiceCommand.ReadScreen -> {
+                if (_uiState.value.aiModels.privateModeEnabled || _uiState.value.aiModels.brainMode == AiBrainMode.OFFLINE) {
+                    showCommandReply("Private or Offline mode is active — screen images stay off the internet.")
+                } else {
+                    showCommandReply("Sure! Tap allow so I can look once.")
+                    requestReadScreen()
+                }
             }
             is YunaVoiceCommand.SetHandsFree -> {
                 setHandsFreeMode(command.enabled)
@@ -1634,6 +2124,34 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { prefsRepo.saveOverlayOpacity(clamped) }
     }
 
+    fun toggleCalmMode(enabled: Boolean) {
+        _uiState.update {
+            it.copy(
+                calmModeEnabled = enabled,
+                speechBubble = if (enabled) "Calm mode on — I'll stick to the edges~" else "Lively edge climbing back on!"
+            )
+        }
+        if (enabled) ScreenLedgeHolder.clear()
+        FloatingYunaStateHolder.update { it.copy(calmModeEnabled = enabled) }
+        FloatingYunaService.refreshStyle(getApplication())
+        scheduleSpeechBubbleHide()
+        viewModelScope.launch { prefsRepo.saveOverlayCalmMode(enabled) }
+    }
+
+    fun toggleClimbObjects(enabled: Boolean) {
+        _uiState.update {
+            it.copy(
+                climbObjectsEnabled = enabled,
+                speechBubble = if (enabled) "I'll climb buttons & icons once enabled in Accessibility!" else "Screen-edge climbing only!"
+            )
+        }
+        ScreenLedgeHolder.setClimbingEnabled(enabled)
+        FloatingYunaStateHolder.update { it.copy(climbObjectsEnabled = enabled) }
+        FloatingYunaService.refreshStyle(getApplication())
+        scheduleSpeechBubbleHide()
+        viewModelScope.launch { prefsRepo.saveOverlayClimbObjects(enabled) }
+    }
+
     fun toggleDanceToMusic(enabled: Boolean) {
         _uiState.update { it.copy(danceToMusicEnabled = enabled) }
         viewModelScope.launch { prefsRepo.saveDanceToMusic(enabled) }
@@ -1647,6 +2165,8 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                 speechBubble = if (enabled) "Smol chibi Yuna mode~" else "Back to full height!"
             )
         }
+        FloatingYunaStateHolder.update { it.copy(chibiModeEnabled = enabled) }
+        FloatingYunaService.refreshStyle(getApplication())
         scheduleSpeechBubbleHide()
         viewModelScope.launch { prefsRepo.saveChibiMode(enabled) }
     }
@@ -1921,6 +2441,7 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 messages = listOf(greeting),
                 aiState = AiResponseState.Idle,
+                startedOfflineInAuto = false,
                 speechBubble = "Fresh chat started~"
             )
         }
@@ -1940,6 +2461,7 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                 memory = YunaMemory(),
                 messages = listOf(resetGreeting),
                 aiState = AiResponseState.Idle,
+                startedOfflineInAuto = false,
                 expression = YunaExpression.SURPRISED,
                 speechBubble = "Poof! Fresh start~",
                 showSettings = false
@@ -1969,6 +2491,11 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startScreenShare(resultCode: Int, data: Intent) {
+        val state = _uiState.value
+        if (state.aiModels.privateModeEnabled || state.aiModels.brainMode == AiBrainMode.OFFLINE) {
+            showSnack("Screen sharing is disabled in Private and Offline modes.")
+            return
+        }
         ScreenCaptureService.start(getApplication(), resultCode, data)
         _uiState.update {
             it.copy(
@@ -2234,12 +2761,285 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setVoiceScreenVisible(visible: Boolean) {
+        recordUserActivity(wakeIfSleeping = false)
+        if (visible) {
+            voiceManager.refreshPhoneVoices()
+        } else {
+            voiceManager.stopSpeaking()
+            _uiState.update { state ->
+                state.copy(voiceSettings = state.voiceSettings.copy(previewingVoiceId = null))
+            }
+        }
+        _uiState.update { state ->
+            state.copy(
+                showVoiceScreen = visible,
+                showSettings = if (visible) false else state.showSettings
+            )
+        }
+    }
+
+    private fun updateVoiceSettingsAndPersist(transform: (VoiceSettingsState) -> VoiceSettingsState) {
+        var updated = _uiState.value.voiceSettings
+        _uiState.update { state ->
+            updated = transform(state.voiceSettings)
+            state.copy(voiceSettings = updated)
+        }
+        voiceManager.updateVoiceSettings(updated)
+        viewModelScope.launch {
+            prefsRepo.saveVoiceSettings(updated)
+        }
+    }
+
+    fun selectVoiceProfile(profile: VoiceProfile) {
+        updateVoiceSettingsAndPersist {
+            it.copy(
+                selectedVoiceId = profile.id,
+                selectedPhoneEngine = if (profile.source == VoiceSource.PHONE && profile.enginePackage.isNotBlank()) {
+                    profile.enginePackage
+                } else {
+                    it.selectedPhoneEngine
+                },
+                lastFallbackNotice = null
+            )
+        }
+        showSnack("Voice set to ${profile.name}.")
+    }
+
+    fun previewVoiceProfile(profile: VoiceProfile) {
+        _uiState.update { state ->
+            state.copy(voiceSettings = state.voiceSettings.copy(previewingVoiceId = profile.id, lastFallbackNotice = null))
+        }
+        voiceManager.updateVoiceSettings(_uiState.value.voiceSettings)
+        voiceManager.previewVoice(profile) {
+            _uiState.update { state ->
+                state.copy(voiceSettings = state.voiceSettings.copy(previewingVoiceId = null))
+            }
+        }
+    }
+
+    fun stopVoicePreview() {
+        voiceManager.stopSpeaking()
+        _uiState.update { state ->
+            state.copy(voiceSettings = state.voiceSettings.copy(previewingVoiceId = null))
+        }
+    }
+
+    fun deleteVoiceProfile(profile: VoiceProfile) {
+        if (profile.source == VoiceSource.SHERPA_PIPER && profile.piperVoice != null) {
+            PiperVoiceValidator.deleteVoiceFiles(profile.piperVoice)
+            updateVoiceSettingsAndPersist { current ->
+                val remaining = current.importedPiperVoices.filterNot { it.id == profile.piperVoice.id }
+                val nextSelected = if (current.selectedVoiceId == profile.id) {
+                    VoicePresets.PHONE_DEFAULT_ID
+                } else {
+                    current.selectedVoiceId
+                }
+                current.copy(
+                    importedPiperVoices = remaining,
+                    selectedVoiceId = nextSelected,
+                    importStatusMessage = "Deleted \"${profile.name}\"."
+                )
+            }
+        } else if (profile.id == VoicePresets.PHONE_DEFAULT_ID) {
+            showSnack("System default voice stays available as fallback.")
+        } else {
+            updateVoiceSettingsAndPersist { current ->
+                val nextHidden = current.hiddenVoiceIds + profile.id
+                val nextSelected = if (current.selectedVoiceId == profile.id) {
+                    VoicePresets.PHONE_DEFAULT_ID
+                } else {
+                    current.selectedVoiceId
+                }
+                current.copy(
+                    hiddenVoiceIds = nextHidden,
+                    selectedVoiceId = nextSelected
+                )
+            }
+            showSnack("Removed \"${profile.name}\" from list.")
+        }
+    }
+
+    fun restoreHiddenVoices() {
+        updateVoiceSettingsAndPersist { it.copy(hiddenVoiceIds = emptySet()) }
+        showSnack("Restored hidden voices.")
+    }
+
+    fun selectPhoneTtsEngine(enginePackage: String) {
+        updateVoiceSettingsAndPersist { it.copy(selectedPhoneEngine = enginePackage) }
+        showSnack("Switched phone TTS engine.")
+    }
+
+    fun refreshPhoneVoices() {
+        voiceManager.refreshPhoneVoices()
+    }
+
+    fun setVoiceSpeed(speed: Float) {
+        updateVoiceSettingsAndPersist { it.copy(speed = speed.coerceIn(0.6f, 1.6f)) }
+    }
+
+    fun setVoicePitch(pitch: Float) {
+        updateVoiceSettingsAndPersist { it.copy(pitch = pitch.coerceIn(0.7f, 1.5f)) }
+    }
+
+    fun setVoiceStylePrompt(style: String) {
+        updateVoiceSettingsAndPersist { it.copy(stylePrompt = style.take(160)) }
+    }
+
+    fun saveElevenLabsApiKey(rawKey: String) {
+        val saved = runCatching {
+            aiKeyStore.saveNamedKey(OnlineTtsSynthesizer.ELEVEN_KEY_SLOT, rawKey)
+        }.getOrDefault(false)
+        if (saved) {
+            _uiState.update { state ->
+                state.copy(
+                    voiceSettings = state.voiceSettings.copy(
+                        elevenLabsKeySaved = aiKeyStore.hasNamedKey(OnlineTtsSynthesizer.ELEVEN_KEY_SLOT),
+                        lastFallbackNotice = null
+                    )
+                )
+            }
+            showSnack("ElevenLabs key encrypted in Android Keystore.")
+        } else {
+            showSnack("Couldn't encrypt key on this device.")
+        }
+    }
+
+    fun deleteElevenLabsApiKey() {
+        runCatching { aiKeyStore.deleteNamedKey(OnlineTtsSynthesizer.ELEVEN_KEY_SLOT) }
+        _uiState.update { state ->
+            state.copy(voiceSettings = state.voiceSettings.copy(elevenLabsKeySaved = false))
+        }
+        showSnack("ElevenLabs API key deleted.")
+    }
+
+    fun saveCustomElevenLabsVoice(voiceId: String, label: String) {
+        val cleanId = voiceId.trim().replace(Regex("[^a-zA-Z0-9_-]"), "")
+        if (cleanId.isBlank()) {
+            showSnack("Enter a valid ElevenLabs Voice ID.")
+            return
+        }
+        updateVoiceSettingsAndPersist {
+            it.copy(
+                elevenLabsCustomVoiceId = cleanId,
+                elevenLabsCustomVoiceName = label.trim().ifBlank { "Custom ElevenLabs" },
+                selectedVoiceId = "eleven:$cleanId"
+            )
+        }
+        showSnack("Custom ElevenLabs voice added.")
+    }
+
+    fun importPiperVoiceFromTree(treeUri: Uri) {
+        _uiState.update { state ->
+            state.copy(
+                voiceSettings = state.voiceSettings.copy(
+                    isImportingPiper = true,
+                    importErrorMessage = null,
+                    importStatusMessage = null
+                )
+            )
+        }
+        viewModelScope.launch {
+            val res = PiperVoiceValidator.importFromTree(getApplication(), treeUri)
+            res.onSuccess { imported ->
+                updateVoiceSettingsAndPersist { current ->
+                    current.copy(
+                        isImportingPiper = false,
+                        importedPiperVoices = current.importedPiperVoices + imported,
+                        selectedVoiceId = "piper:${imported.id}",
+                        importErrorMessage = null,
+                        importStatusMessage = "Imported \"${imported.name}\" (${imported.sampleRate / 1000} kHz, ${VoicePresets.formatMegabytes(imported.totalSizeBytes)})."
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { state ->
+                    state.copy(
+                        voiceSettings = state.voiceSettings.copy(
+                            isImportingPiper = false,
+                            importErrorMessage = err.message ?: "Failed to import Piper voice package."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun importPiperVoiceFromZip(zipUri: Uri) {
+        _uiState.update { state ->
+            state.copy(
+                voiceSettings = state.voiceSettings.copy(
+                    isImportingPiper = true,
+                    importErrorMessage = null,
+                    importStatusMessage = null
+                )
+            )
+        }
+        viewModelScope.launch {
+            val res = PiperVoiceValidator.importFromZip(getApplication(), zipUri)
+            res.onSuccess { imported ->
+                updateVoiceSettingsAndPersist { current ->
+                    current.copy(
+                        isImportingPiper = false,
+                        importedPiperVoices = current.importedPiperVoices + imported,
+                        selectedVoiceId = "piper:${imported.id}",
+                        importErrorMessage = null,
+                        importStatusMessage = "Imported \"${imported.name}\" (${imported.sampleRate / 1000} kHz, ${VoicePresets.formatMegabytes(imported.totalSizeBytes)})."
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { state ->
+                    state.copy(
+                        voiceSettings = state.voiceSettings.copy(
+                            isImportingPiper = false,
+                            importErrorMessage = err.message ?: "Failed to import Piper voice archive."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissVoiceFallbackNotice() {
+        _uiState.update { state ->
+            state.copy(voiceSettings = state.voiceSettings.copy(lastFallbackNotice = null))
+        }
+    }
+
     fun selectQuickProvider(provider: AiProvider) {
         updateAiModelsAndPersist { it.copy(quickProvider = provider) }
     }
 
     fun selectHardProvider(provider: AiProvider) {
         updateAiModelsAndPersist { it.copy(hardProvider = provider) }
+    }
+
+    fun setBrainMode(mode: AiBrainMode) {
+        updateAiModelsAndPersist { it.copy(brainMode = mode) }
+        if (mode == AiBrainMode.OFFLINE && _uiState.value.isSharingScreen) {
+            stopScreenShare()
+        }
+        val label = getApplication<Application>().getString(mode.labelRes)
+        showSnack("Brain mode set to $label.")
+    }
+
+    fun setPrivateMode(enabled: Boolean) {
+        updateAiModelsAndPersist { it.copy(privateModeEnabled = enabled) }
+        voiceManager.setPrivateMode(enabled)
+        if (enabled) {
+            if (_uiState.value.isSharingScreen) {
+                stopScreenShare()
+            }
+            clearPendingOneShotBitmap()
+            _uiState.update {
+                it.copy(
+                    pendingGeminiOffer = null,
+                    pendingOnlineSendPrompt = null
+                )
+            }
+            showSnack("Private mode ON — AI, speech, and screen reading stay on-device only.")
+        } else {
+            showSnack("Private mode OFF.")
+        }
     }
 
     fun updateProviderModelName(provider: AiProvider, modelName: String) {
@@ -2296,6 +3096,16 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadProviderModels(provider: AiProvider, draftKey: String? = null) {
         val state = _uiState.value.aiModels
+        if (state.privateModeEnabled || state.brainMode == AiBrainMode.OFFLINE) {
+            updateProviderConfig(provider) {
+                it.copy(
+                    isLoadingModels = false,
+                    testStatusMessage = "Blocked in Private or Offline mode — no network requests allowed.",
+                    testSucceeded = false
+                )
+            }
+            return
+        }
         val baseUrl = state.effectiveBaseUrl(provider)
         val key = draftKey?.trim()?.takeIf { it.isNotBlank() }
             ?: runCatching { aiKeyStore.getKey(provider) }.getOrNull()
@@ -2336,6 +3146,16 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun testProviderConnection(provider: AiProvider, draftKey: String? = null) {
         val state = _uiState.value.aiModels
+        if (state.privateModeEnabled || state.brainMode == AiBrainMode.OFFLINE) {
+            updateProviderConfig(provider) {
+                it.copy(
+                    isTesting = false,
+                    testStatusMessage = "Blocked in Private or Offline mode — no network requests allowed.",
+                    testSucceeded = false
+                )
+            }
+            return
+        }
         val cfg = state.configFor(provider)
         val baseUrl = state.effectiveBaseUrl(provider)
         val key = draftKey?.trim()?.takeIf { it.isNotBlank() }
@@ -2363,16 +3183,244 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
     fun acceptGeminiFallback() {
         val offer = _uiState.value.pendingGeminiOffer ?: return
         _uiState.update { it.copy(pendingGeminiOffer = null) }
+        if (_uiState.value.aiModels.privateModeEnabled || _uiState.value.aiModels.brainMode == AiBrainMode.OFFLINE) {
+            clearPendingOneShotBitmap()
+            showSnack("Private or Offline mode blocks switching to cloud Gemini.")
+            return
+        }
+        val oneShot = pendingOneShotBitmap
+        pendingOneShotBitmap = null
+        if (oneShot != null && !oneShot.isRecycled) {
+            analyzeOneShotScreenshot(oneShot, offer.pendingUserMessage, forceGemini = true, allowOnlineOnce = true)
+            return
+        }
         sendMessage(
             rawText = offer.pendingUserMessage,
             includeScreenHint = offer.pendingIncludeScreenHint,
             forceGemini = true,
-            fromVoice = offer.isVoiceRequest
+            fromVoice = offer.isVoiceRequest,
+            allowOnlineOnce = true
         )
     }
 
     fun dismissGeminiFallback() {
+        clearPendingOneShotBitmap()
         _uiState.update { it.copy(pendingGeminiOffer = null) }
+    }
+
+    fun importOnDeviceModel(uri: Uri) {
+        viewModelScope.launch {
+            updateOnDeviceState {
+                it.copy(
+                    isCopying = true,
+                    copyProgress = 0f,
+                    errorMessage = null,
+                    statusMessage = "Checking .litertlm file…",
+                    isLoaded = false,
+                    freeStorageBytes = onDeviceRepo.freeStorageBytes()
+                )
+            }
+            val result = onDeviceRepo.importModelFromUri(uri) { progress, label ->
+                updateOnDeviceState {
+                    it.copy(copyProgress = progress, statusMessage = label)
+                }
+            }
+            result.fold(
+                onSuccess = { imported ->
+                    updateOnDeviceState {
+                        it.copy(
+                            fileName = imported.fileName,
+                            filePath = imported.filePath,
+                            fileSizeBytes = imported.fileSizeBytes,
+                            freeStorageBytes = imported.freeStorageBytes,
+                            isCopying = false,
+                            copyProgress = 1f,
+                            isLoaded = false,
+                            errorMessage = null,
+                            statusMessage = "Imported ${imported.fileName} (${OnDeviceModelUtils.formatBytes(imported.fileSizeBytes)})."
+                        )
+                    }
+                    persistAiModelsMeta()
+                    showSnack("On-device model imported!")
+                },
+                onFailure = { err ->
+                    updateOnDeviceState {
+                        it.copy(
+                            isCopying = false,
+                            copyProgress = 0f,
+                            errorMessage = err.message ?: "Couldn't import that .litertlm file.",
+                            statusMessage = null,
+                            freeStorageBytes = onDeviceRepo.freeStorageBytes()
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun loadAndTestOnDeviceModel() {
+        val modelPath = _uiState.value.aiModels.onDevice.filePath
+        if (modelPath.isBlank()) {
+            updateOnDeviceState { it.copy(errorMessage = "Import a .litertlm model first.") }
+            return
+        }
+        viewModelScope.launch {
+            updateOnDeviceState {
+                it.copy(
+                    isLoading = true,
+                    errorMessage = null,
+                    statusMessage = "Loading model into memory…"
+                )
+            }
+            val result = onDeviceRepo.testModel(modelPath) { msg ->
+                updateOnDeviceState { it.copy(statusMessage = msg) }
+            }
+            result.fold(
+                onSuccess = { message ->
+                    updateOnDeviceState {
+                        it.copy(
+                            isLoading = false,
+                            isLoaded = true,
+                            errorMessage = null,
+                            statusMessage = message
+                        )
+                    }
+                    scheduleOnDeviceIdleUnload()
+                },
+                onFailure = { err ->
+                    updateOnDeviceState {
+                        it.copy(
+                            isLoading = false,
+                            isLoaded = false,
+                            errorMessage = err.message ?: "Failed to load on-device model.",
+                            statusMessage = null
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun unloadOnDeviceModel() {
+        onDeviceIdleUnloadJob?.cancel()
+        viewModelScope.launch {
+            onDeviceRepo.unload()
+            updateOnDeviceState {
+                it.copy(
+                    isLoaded = false,
+                    isLoading = false,
+                    statusMessage = "Model unloaded — memory freed.",
+                    errorMessage = null,
+                    freeStorageBytes = onDeviceRepo.freeStorageBytes()
+                )
+            }
+        }
+    }
+
+    fun deleteOnDeviceModel() {
+        onDeviceIdleUnloadJob?.cancel()
+        val path = _uiState.value.aiModels.onDevice.filePath
+        viewModelScope.launch {
+            val freeAfter = onDeviceRepo.deleteModel(path)
+            updateOnDeviceState {
+                it.copy(
+                    fileName = "",
+                    filePath = "",
+                    fileSizeBytes = 0L,
+                    freeStorageBytes = freeAfter,
+                    isCopying = false,
+                    copyProgress = 0f,
+                    isLoading = false,
+                    isLoaded = false,
+                    errorMessage = null,
+                    statusMessage = "Model deleted from app storage."
+                )
+            }
+            persistAiModelsMeta()
+            showSnack("On-device model deleted.")
+        }
+    }
+
+    fun acceptSendOnline() {
+        val prompt = _uiState.value.pendingOnlineSendPrompt ?: return
+        _uiState.update { it.copy(pendingOnlineSendPrompt = null) }
+        if (_uiState.value.aiModels.privateModeEnabled || _uiState.value.aiModels.brainMode == AiBrainMode.OFFLINE) {
+            clearPendingOneShotBitmap()
+            showSnack("Private or Offline mode prevents sending this online.")
+            return
+        }
+        if (prompt.isOutreachPolish) {
+            polishEmailDraftWithAi(allowOnlineOnce = true)
+            return
+        }
+        if (prompt.isScreenshot) {
+            val oneShot = pendingOneShotBitmap
+            pendingOneShotBitmap = null
+            if (oneShot != null && !oneShot.isRecycled) {
+                analyzeOneShotScreenshot(
+                    screenBitmap = oneShot,
+                    prompt = prompt.pendingUserMessage,
+                    forceGemini = prompt.targetProvider == AiProvider.GEMINI,
+                    allowOnlineOnce = true
+                )
+            }
+            return
+        }
+        sendMessage(
+            rawText = prompt.pendingUserMessage,
+            includeScreenHint = prompt.pendingIncludeScreenHint,
+            forceGemini = prompt.targetProvider == AiProvider.GEMINI && _uiState.value.aiModels.hardProvider.isOnDevice,
+            fromVoice = prompt.isVoiceRequest,
+            allowOnlineOnce = true
+        )
+    }
+
+    fun keepRequestOnDevice() {
+        val prompt = _uiState.value.pendingOnlineSendPrompt ?: return
+        _uiState.update { it.copy(pendingOnlineSendPrompt = null) }
+        clearPendingOneShotBitmap()
+        if (prompt.isOutreachPolish) {
+            polishEmailDraftWithAi(forceOnDevice = true)
+            return
+        }
+        sendMessage(
+            rawText = prompt.pendingUserMessage,
+            includeScreenHint = false,
+            forceOnDevice = true
+        )
+    }
+
+    fun dismissOnlineSendPrompt() {
+        clearPendingOneShotBitmap()
+        _uiState.update { it.copy(pendingOnlineSendPrompt = null) }
+    }
+
+    private fun scheduleOnDeviceIdleUnload() {
+        onDeviceIdleUnloadJob?.cancel()
+        onDeviceIdleUnloadJob = viewModelScope.launch {
+            delay(onDeviceIdleTimeoutMs)
+            onDeviceRepo.unload()
+            updateOnDeviceState {
+                if (it.isLoaded) {
+                    it.copy(
+                        isLoaded = false,
+                        statusMessage = "Idle memory freed automatically."
+                    )
+                } else it
+            }
+        }
+    }
+
+    private fun updateOnDeviceState(
+        transform: (com.example.model.OnDeviceModelState) -> com.example.model.OnDeviceModelState
+    ) {
+        _uiState.update { state ->
+            state.copy(
+                aiModels = state.aiModels.copy(
+                    onDevice = transform(state.aiModels.onDevice)
+                )
+            )
+        }
     }
 
     private fun resolveTaskSlot(mode: YunaMode, text: String): AiTaskSlot {
@@ -2644,10 +3692,64 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         scheduleExpressionReset(2200L)
     }
 
-    fun polishEmailDraftWithAi() {
+    fun polishEmailDraftWithAi(
+        allowOnlineOnce: Boolean = false,
+        forceOnDevice: Boolean = false
+    ) {
         val draft = _uiState.value.activeEmailDraft ?: return
         val lead = _uiState.value.outreachLeads.firstOrNull { it.id == draft.leadId } ?: return
         val stateBefore = _uiState.value
+        val decision = AiBrainRouter.resolveRoute(
+            aiModels = stateBefore.aiModels,
+            taskSlot = AiTaskSlot.HARD_TASKS,
+            isOnline = isOnlineCheck(),
+            startedOfflineInAuto = stateBefore.startedOfflineInAuto,
+            hasImageAttachment = false,
+            requestedCapabilities = emptyList(),
+            allowOnlineOnce = allowOnlineOnce,
+            forceGemini = false,
+            forceOnDevice = forceOnDevice
+        )
+        val activeProvider: AiProvider
+        when (decision) {
+            is BrainRouteDecision.Blocked -> {
+                showSnack(decision.message)
+                return
+            }
+            is BrainRouteDecision.AskOnlineConfirmation -> {
+                _uiState.update {
+                    it.copy(
+                        pendingOnlineSendPrompt = PendingOnlineSendPrompt(
+                            targetProvider = decision.targetProvider,
+                            targetModel = decision.targetModel,
+                            reasonLabel = if (decision.startedOfflineWarning) {
+                                "outreach draft (session started offline)"
+                            } else {
+                                "outreach email draft"
+                            },
+                            pendingUserMessage = draft.body,
+                            isOutreachPolish = true,
+                            canAnswerOnDevice = decision.canAnswerOnDevice,
+                            startedOfflineWarning = decision.startedOfflineWarning
+                        )
+                    )
+                }
+                return
+            }
+            is BrainRouteDecision.AskGeminiFallback -> {
+                activeProvider = decision.provider
+            }
+            is BrainRouteDecision.ExecuteOnDevice -> {
+                activeProvider = AiProvider.ON_DEVICE
+            }
+            is BrainRouteDecision.ExecuteCloud -> {
+                activeProvider = decision.provider
+                if (allowOnlineOnce && stateBefore.startedOfflineInAuto) {
+                    _uiState.update { it.copy(startedOfflineInAuto = false) }
+                    viewModelScope.launch { prefsRepo.saveStartedOfflineInAuto(false) }
+                }
+            }
+        }
         _uiState.update { it.copy(activeEmailDraft = draft.copy(isPolishing = true)) }
 
         viewModelScope.launch {
@@ -2661,9 +3763,21 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                 append("Draft:\n${draft.body}")
             }
             val result = runCatching {
-                val activeProvider = stateBefore.aiModels.hardProvider
                 val useBuiltInGemini = activeProvider == AiProvider.GEMINI && !hasSavedKeySafe(AiProvider.GEMINI)
-                if (useBuiltInGemini) {
+                if (activeProvider.isOnDevice) {
+                    val modelPath = stateBefore.aiModels.onDevice.filePath
+                    if (modelPath.isBlank() || !onDeviceRepo.hasExistingModel(modelPath)) {
+                        throw IllegalStateException("Import a .litertlm model first in Settings → AI Models → On-device.")
+                    }
+                    onDeviceRepo.streamReply(
+                        modelPath = modelPath,
+                        mode = YunaMode.WORK,
+                        memory = stateBefore.memory,
+                        history = emptyList(),
+                        userMessage = prompt,
+                        onPartial = {}
+                    ).also { scheduleOnDeviceIdleUnload() }
+                } else if (useBuiltInGemini) {
                     aiRepo.streamReply(
                         history = emptyList(),
                         userMessage = prompt,
@@ -2728,13 +3842,33 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
     fun setMorningBriefingVisible(visible: Boolean) {
         recordUserActivity(wakeIfSleeping = false)
         _uiState.update { it.copy(showMorningBriefing = visible) }
-        if (visible && _uiState.value.weatherSnapshot.tempC == null && !_uiState.value.isLoadingWeather) {
+        val models = _uiState.value.aiModels
+        if (visible && !models.privateModeEnabled && models.brainMode != AiBrainMode.OFFLINE &&
+            _uiState.value.weatherSnapshot.tempC == null && !_uiState.value.isLoadingWeather
+        ) {
             refreshBriefingWeather(_uiState.value.briefingCity)
         }
     }
 
     fun refreshBriefingWeather(cityInput: String) {
         val cleanCity = cityInput.trim().take(60).ifBlank { "Nairobi" }
+        val models = _uiState.value.aiModels
+        if (models.privateModeEnabled || models.brainMode == AiBrainMode.OFFLINE) {
+            _uiState.update {
+                it.copy(
+                    briefingCity = cleanCity,
+                    isLoadingWeather = false,
+                    weatherSnapshot = WeatherSnapshot(
+                        cityLabel = cleanCity,
+                        tempC = null,
+                        condition = "Private/Offline mode — network off",
+                        isOfflineFallback = true
+                    )
+                )
+            }
+            viewModelScope.launch { prefsRepo.saveBriefingCity(cleanCity) }
+            return
+        }
         _uiState.update {
             it.copy(
                 briefingCity = cleanCity,
@@ -2837,9 +3971,13 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        clearPendingOneShotBitmap()
+        ScreenFrameHolder.setLooking(false)
         idleLeanJob?.cancel()
         inactivitySleepJob?.cancel()
         speechBubbleHideJob?.cancel()
+        onDeviceIdleUnloadJob?.cancel()
+        onDeviceRepo.unloadBlocking()
         autoRelistenJob?.cancel()
         focusTimerJob?.cancel()
         voiceManager.release()

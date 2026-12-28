@@ -12,6 +12,11 @@ import kotlinx.coroutines.flow.update
 data class FloatingOverlaySnapshot(
     val isRunning: Boolean = false,
     val isHidden: Boolean = false,
+    val tempHiddenForCapture: Boolean = false,
+    val isLookingAtScreen: Boolean = false,
+    val calmModeEnabled: Boolean = false,
+    val chibiModeEnabled: Boolean = false,
+    val climbObjectsEnabled: Boolean = false,
     val sizeScale: Float = 1.0f,
     val opacity: Float = 1.0f,
     val posXFraction: Float = 0.78f,

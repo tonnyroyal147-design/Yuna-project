@@ -78,9 +78,23 @@ class MainActivity : ComponentActivity() {
             ) { result ->
                 val data = result.data
                 if (result.resultCode == Activity.RESULT_OK && data != null) {
-                    viewModel.startScreenShare(result.resultCode, data)
+                    viewModel.captureScreenOnce(result.resultCode, data)
                 } else {
                     viewModel.showSnack(getString(R.string.screen_share_cancelled))
+                }
+            }
+
+            val readScreenSeq by viewModel.readScreenRequestSeq.collectAsStateWithLifecycle()
+            LaunchedEffect(readScreenSeq) {
+                if (readScreenSeq > 0L) {
+                    launchScreenCapturePrompt(screenCaptureLauncher)
+                }
+            }
+
+            LaunchedEffect(Unit) {
+                if (intent?.getBooleanExtra(FloatingYunaService.EXTRA_REQUEST_READ_SCREEN, false) == true) {
+                    intent.removeExtra(FloatingYunaService.EXTRA_REQUEST_READ_SCREEN)
+                    viewModel.requestReadScreen()
                 }
             }
 
@@ -134,12 +148,38 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            // Zero-permission SAF pickers for sherpa-onnx Piper voice packages (folder or .zip)
+            val piperFolderLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocumentTree()
+            ) { treeUri ->
+                if (treeUri != null) {
+                    viewModel.importPiperVoiceFromTree(treeUri)
+                }
+            }
+
+            val piperZipLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocument()
+            ) { zipUri ->
+                if (zipUri != null) {
+                    viewModel.importPiperVoiceFromZip(zipUri)
+                }
+            }
+
             // Zero-permission SAF folder picker for importing an optional Vosk offline model
             val voskModelLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.OpenDocumentTree()
             ) { treeUri ->
                 if (treeUri != null) {
                     viewModel.importVoskModelFolder(treeUri)
+                }
+            }
+
+            // Zero-permission SAF file picker for importing a Google LiteRT-LM (.litertlm) model
+            val liteRtModelLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                if (uri != null) {
+                    viewModel.importOnDeviceModel(uri)
                 }
             }
 
@@ -206,6 +246,12 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onScreenShareClick = {
+                        if (state.aiModels.privateModeEnabled ||
+                            state.aiModels.brainMode == com.example.model.AiBrainMode.OFFLINE
+                        ) {
+                            viewModel.requestReadScreen()
+                            return@YunaScreen
+                        }
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                             val hasNotif = ContextCompat.checkSelfPermission(
                                 this,
@@ -282,6 +328,25 @@ class MainActivity : ComponentActivity() {
                     onSnackShown = viewModel::consumeSnack,
                     onOpenAiModels = { viewModel.setAiModelsScreenVisible(true) },
                     onCloseAiModels = { viewModel.setAiModelsScreenVisible(false) },
+                    onOpenVoice = { viewModel.setVoiceScreenVisible(true) },
+                    onCloseVoice = { viewModel.setVoiceScreenVisible(false) },
+                    onSelectVoiceProfile = viewModel::selectVoiceProfile,
+                    onPreviewVoiceProfile = viewModel::previewVoiceProfile,
+                    onStopVoicePreview = viewModel::stopVoicePreview,
+                    onDeleteVoiceProfile = viewModel::deleteVoiceProfile,
+                    onRestoreHiddenVoices = viewModel::restoreHiddenVoices,
+                    onSelectPhoneTtsEngine = viewModel::selectPhoneTtsEngine,
+                    onDownloadMorePhoneVoices = ::openTtsDownloadSettings,
+                    onRefreshPhoneVoices = viewModel::refreshPhoneVoices,
+                    onVoiceSpeedChange = viewModel::setVoiceSpeed,
+                    onVoicePitchChange = viewModel::setVoicePitch,
+                    onVoiceStyleChange = viewModel::setVoiceStylePrompt,
+                    onSaveElevenLabsKey = viewModel::saveElevenLabsApiKey,
+                    onDeleteElevenLabsKey = viewModel::deleteElevenLabsApiKey,
+                    onSaveCustomElevenVoice = viewModel::saveCustomElevenLabsVoice,
+                    onImportPiperFolder = { piperFolderLauncher.launch(null) },
+                    onImportPiperZip = { piperZipLauncher.launch(arrayOf("application/zip", "application/octet-stream")) },
+                    onDismissVoiceFallbackNotice = viewModel::dismissVoiceFallbackNotice,
                     onSelectQuickProvider = viewModel::selectQuickProvider,
                     onSelectHardProvider = viewModel::selectHardProvider,
                     onUpdateProviderModelName = viewModel::updateProviderModelName,
@@ -292,6 +357,15 @@ class MainActivity : ComponentActivity() {
                     onTestProviderConnection = viewModel::testProviderConnection,
                     onAcceptGeminiFallback = viewModel::acceptGeminiFallback,
                     onDismissGeminiFallback = viewModel::dismissGeminiFallback,
+                    onImportOnDeviceModel = { liteRtModelLauncher.launch(arrayOf("*/*")) },
+                    onLoadAndTestOnDeviceModel = viewModel::loadAndTestOnDeviceModel,
+                    onUnloadOnDeviceModel = viewModel::unloadOnDeviceModel,
+                    onDeleteOnDeviceModel = viewModel::deleteOnDeviceModel,
+                    onAcceptSendOnline = viewModel::acceptSendOnline,
+                    onKeepOnDevice = viewModel::keepRequestOnDevice,
+                    onDismissOnlineSendPrompt = viewModel::dismissOnlineSendPrompt,
+                    onSelectBrainMode = viewModel::setBrainMode,
+                    onTogglePrivateMode = viewModel::setPrivateMode,
                     onToggleWakeWord = { enabled ->
                         if (enabled) {
                             val hasMic = ContextCompat.checkSelfPermission(
@@ -331,7 +405,10 @@ class MainActivity : ComponentActivity() {
                     onDismissEmailDraft = viewModel::dismissEmailDraft,
                     onDeleteOutreachLead = viewModel::deleteOutreachLead,
                     onOverlaySizeChange = viewModel::setOverlaySizeScale,
-                    onOverlayOpacityChange = viewModel::setOverlayOpacity
+                    onOverlayOpacityChange = viewModel::setOverlayOpacity,
+                    onCalmModeChange = viewModel::toggleCalmMode,
+                    onClimbObjectsChange = viewModel::toggleClimbObjects,
+                    onOpenAccessibilitySettings = ::openAccessibilitySettings
                 )
             }
         }
@@ -357,12 +434,18 @@ class MainActivity : ComponentActivity() {
             return
         }
         if (!Settings.canDrawOverlays(this)) {
-            viewModel.showSnack(getString(R.string.floating_permission_needed))
-            val intent = Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:$packageName")
-            )
-            runCatching { overlayPermissionLauncher.launch(intent) }
+            android.app.AlertDialog.Builder(this)
+                .setTitle(R.string.floating_permission_explain_title)
+                .setMessage(R.string.floating_permission_explain_body)
+                .setPositiveButton(R.string.floating_permission_continue) { _, _ ->
+                    val intent = Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:$packageName")
+                    )
+                    runCatching { overlayPermissionLauncher.launch(intent) }
+                }
+                .setNegativeButton(R.string.floating_permission_cancel, null)
+                .show()
             return
         }
         FloatingYunaService.start(this)
@@ -392,6 +475,14 @@ class MainActivity : ComponentActivity() {
             startActivity(intent)
         }.onFailure {
             viewModel.showSnack("Open your phone Settings → Apps → Yuna → Battery.")
+        }
+    }
+
+    private fun openAccessibilitySettings() {
+        runCatching {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }.onFailure {
+            viewModel.showSnack("Open your phone Settings → Accessibility → Yuna Ledge Detector.")
         }
     }
 
@@ -429,6 +520,10 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.getBooleanExtra(FloatingYunaService.EXTRA_REQUEST_READ_SCREEN, false)) {
+            intent.removeExtra(FloatingYunaService.EXTRA_REQUEST_READ_SCREEN)
+            viewModel.requestReadScreen()
+        }
         if (intent.getBooleanExtra(YunaWidgetProvider.EXTRA_OPEN_VOICE, false)) {
             intent.removeExtra(YunaWidgetProvider.EXTRA_OPEN_VOICE)
             val hasMic = ContextCompat.checkSelfPermission(
@@ -439,6 +534,23 @@ class MainActivity : ComponentActivity() {
                 viewModel.toggleListening()
             } else {
                 viewModel.showSnack(getString(R.string.permission_mic_denied))
+            }
+        }
+    }
+
+    private fun openTtsDownloadSettings() {
+        val installIntent = Intent(android.speech.tts.TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)
+        val launched = runCatching {
+            startActivity(installIntent)
+            true
+        }.getOrDefault(false)
+        if (!launched) {
+            val fallbackOpened = runCatching {
+                startActivity(Intent("com.android.settings.TTS_SETTINGS"))
+                true
+            }.getOrDefault(false)
+            if (!fallbackOpened) {
+                viewModel.showSnack("Open your phone Settings → Accessibility → Text-to-speech to download voices.")
             }
         }
     }

@@ -6,6 +6,7 @@ import com.example.model.AiProvider
 import com.example.model.AiUrlValidator
 import com.example.model.ChatMessage
 import com.example.model.MessageSender
+import com.example.model.YunaClockContext
 import com.example.model.YunaMemory
 import com.example.model.YunaMode
 import kotlinx.coroutines.Dispatchers
@@ -139,6 +140,7 @@ class AiProviderClient {
             throw IllegalStateException("No model name set for this provider.")
         }
         val systemPrompt = buildSystemPrompt(mode, memory)
+        val timedUserMessage = YunaClockContext.wrapUserMessageForModel(userMessage)
         try {
             sendChatCompletion(
                 provider = provider,
@@ -147,7 +149,7 @@ class AiProviderClient {
                 apiKey = key,
                 systemPrompt = systemPrompt,
                 history = history,
-                userMessage = userMessage,
+                userMessage = timedUserMessage,
                 screenFrame = screenFrame,
                 maxTokens = 512
             )
@@ -163,7 +165,9 @@ class AiProviderClient {
         sb.append("Start every reply with exactly one mood tag on the first token chosen from: ")
         sb.append("[MOOD:HAPPY], [MOOD:THINKING], [MOOD:SURPRISED], [MOOD:SLEEPY], or [MOOD:TALKING]. ")
         sb.append("If the user explicitly shares a new personal fact to remember, optionally append [MEM_NAME:TheirName] or [MEM_PREF:short fact under 5 words]. ")
-        sb.append("Active mode instruction: ").append(mode.promptGuidance)
+        sb.append("Active mode instruction: ").append(mode.promptGuidance).append(' ')
+        sb.append(YunaClockContext.MASTER_SAFETY_RULES).append(' ')
+        sb.append(YunaClockContext.formatCurrentLine())
         if (memory.userName.isNotBlank()) {
             sb.append(" The user prefers to be called ").append(memory.userName.trim()).append(".")
         }

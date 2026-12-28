@@ -18,6 +18,7 @@ import kotlin.math.roundToInt
 /**
  * Pure transparent overlay view that draws ONLY Yuna's RGBA sprite bitmap.
  * No card, no box, no background fill, no glow circle, no shadow oval, and no stars.
+ * Renders matching transparent-background frames for WALK, CLIMB, HANG, JUMP, FALL, SIT, and PEEK.
  */
 class FloatingYunaView(context: Context) : View(context) {
 
@@ -34,6 +35,14 @@ class FloatingYunaView(context: Context) : View(context) {
         }
 
     var pose: YunaCompanionPose = YunaCompanionPose.SITTING
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    var motionState: FloatingMotionState = FloatingMotionState.SIT
         set(value) {
             if (field != value) {
                 field = value
@@ -82,6 +91,14 @@ class FloatingYunaView(context: Context) : View(context) {
             }
         }
 
+    var chibiMode: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
     init {
         setBackgroundColor(Color.TRANSPARENT)
         setWillNotDraw(false)
@@ -90,25 +107,37 @@ class FloatingYunaView(context: Context) : View(context) {
     private fun resolveDrawableRes(): Int {
         if (outfit == YunaOutfit.SIGNATURE) {
             return when {
-                pose == YunaCompanionPose.DANGLING -> R.drawable.yuna_pose_dangling
-                pose == YunaCompanionPose.SLEEPING || expression == YunaExpression.SLEEPY -> R.drawable.yuna_pose_sleeping
-                expression == YunaExpression.SURPRISED -> R.drawable.yuna_body_surprised
-                expression == YunaExpression.TALKING -> R.drawable.yuna_body_talking
-                pose == YunaCompanionPose.CHEERING -> R.drawable.yuna_pose_cheering
-                pose == YunaCompanionPose.WAVING -> R.drawable.yuna_pose_waving
-                pose == YunaCompanionPose.WALKING -> {
+                pose == YunaCompanionPose.DANGLING || motionState == FloatingMotionState.HANG || motionState == FloatingMotionState.FALL ->
+                    R.drawable.yuna_pose_dangling
+                pose == YunaCompanionPose.SLEEPING || expression == YunaExpression.SLEEPY ->
+                    R.drawable.yuna_pose_sleeping
+                expression == YunaExpression.SURPRISED ->
+                    R.drawable.yuna_body_surprised
+                expression == YunaExpression.TALKING ->
+                    R.drawable.yuna_body_talking
+                pose == YunaCompanionPose.CHEERING || motionState == FloatingMotionState.JUMP ->
+                    R.drawable.yuna_pose_cheering
+                pose == YunaCompanionPose.WAVING || motionState == FloatingMotionState.PEEK ->
+                    R.drawable.yuna_pose_waving
+                pose == YunaCompanionPose.WALKING || motionState == FloatingMotionState.WALK || motionState == FloatingMotionState.CLIMB -> {
                     if (walkFrame % 2 == 0) R.drawable.yuna_body_walk1 else R.drawable.yuna_body_walk2
                 }
-                pose == YunaCompanionPose.SITTING -> R.drawable.yuna_pose_sitting
-                expression == YunaExpression.HAPPY -> R.drawable.yuna_body_happy
+                pose == YunaCompanionPose.SITTING || motionState == FloatingMotionState.SIT ->
+                    R.drawable.yuna_pose_sitting
+                expression == YunaExpression.HAPPY ->
+                    R.drawable.yuna_body_happy
                 else -> R.drawable.yuna_body_idle
             }
         }
         return when {
-            pose == YunaCompanionPose.DANGLING || expression == YunaExpression.SURPRISED -> outfit.surprisedRes
-            pose == YunaCompanionPose.SLEEPING || expression == YunaExpression.SLEEPY -> outfit.sleepyRes
-            pose == YunaCompanionPose.CHEERING || pose == YunaCompanionPose.WAVING || expression == YunaExpression.HAPPY -> outfit.happyRes
-            expression == YunaExpression.TALKING -> outfit.talkingRes
+            pose == YunaCompanionPose.DANGLING || motionState == FloatingMotionState.HANG || motionState == FloatingMotionState.FALL || expression == YunaExpression.SURPRISED ->
+                outfit.surprisedRes
+            pose == YunaCompanionPose.SLEEPING || expression == YunaExpression.SLEEPY ->
+                outfit.sleepyRes
+            pose == YunaCompanionPose.CHEERING || pose == YunaCompanionPose.WAVING || motionState == FloatingMotionState.JUMP || motionState == FloatingMotionState.PEEK || expression == YunaExpression.HAPPY ->
+                outfit.happyRes
+            expression == YunaExpression.TALKING ->
+                outfit.talkingRes
             else -> outfit.previewRes
         }
     }
@@ -127,8 +156,10 @@ class FloatingYunaView(context: Context) : View(context) {
         if (w <= 0f || h <= 0f) return
 
         val scale = min(w / bmp.width.toFloat(), h / bmp.height.toFloat())
-        val drawW = bmp.width * scale
-        val drawH = bmp.height * scale
+        val baseW = bmp.width * scale
+        val baseH = bmp.height * scale
+        val drawW = if (chibiMode) min(w, baseW * 1.04f) else baseW
+        val drawH = if (chibiMode) baseH * 0.92f else baseH
         val left = (w - drawW) / 2f
         val top = (h - drawH)
         dstRect.set(left, top, left + drawW, top + drawH)
@@ -137,12 +168,23 @@ class FloatingYunaView(context: Context) : View(context) {
 
         val save = canvas.save()
         val cx = w / 2f
-        val pivotY = if (pose == YunaCompanionPose.DANGLING) h * 0.14f else h * 0.94f
-        if (tiltDeg != 0f) {
-            canvas.rotate(tiltDeg.coerceIn(-18f, 18f), cx, pivotY)
+        val isHanging = pose == YunaCompanionPose.DANGLING || motionState == FloatingMotionState.HANG
+        val pivotY = if (isHanging) h * 0.14f else h * 0.94f
+        val climbTilt = if (motionState == FloatingMotionState.CLIMB) {
+            if (facingRight) 10f else -10f
+        } else 0f
+        val effectiveTilt = (tiltDeg + climbTilt).coerceIn(-20f, 20f)
+        if (effectiveTilt != 0f) {
+            canvas.rotate(effectiveTilt, cx, pivotY)
         }
-        if (outfit == YunaOutfit.SIGNATURE && pose == YunaCompanionPose.WALKING && facingRight) {
-            // Flip walking sprite horizontally so she always faces direction of travel
+        val shouldFlip = facingRight && (
+            motionState == FloatingMotionState.WALK ||
+                motionState == FloatingMotionState.CLIMB ||
+                motionState == FloatingMotionState.PEEK ||
+                pose == YunaCompanionPose.WALKING
+            )
+        if (shouldFlip) {
+            // Flip sprite horizontally so she faces direction of travel or peeks inward
             canvas.scale(-1f, 1f, cx, h / 2f)
         }
         canvas.drawBitmap(bmp, null, dstRect, paint)

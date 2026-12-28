@@ -158,6 +158,11 @@ fun YunaQuickDock(
                     onDismissRequest = { menuExpanded = false },
                     modifier = Modifier.testTag("dock_more_menu")
                 ) {
+                    // ── Talk ──
+                    MenuSectionHeader(
+                        label = stringResource(R.string.menu_group_talk),
+                        tag = "menu_group_talk"
+                    )
                     DropdownMenuItem(
                         text = {
                             Text(
@@ -191,60 +196,6 @@ fun YunaQuickDock(
                         modifier = Modifier.testTag("menu_item_mood")
                     )
                     DropdownMenuItem(
-                        text = { Text(stringResource(R.string.menu_room)) },
-                        leadingIcon = { Icon(Icons.Rounded.MeetingRoom, contentDescription = null) },
-                        onClick = {
-                            menuExpanded = false
-                            onCycleRoom()
-                        },
-                        modifier = Modifier.testTag("menu_item_room")
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.menu_focus_timer)) },
-                        leadingIcon = { Icon(Icons.Rounded.Timer, contentDescription = null) },
-                        onClick = {
-                            menuExpanded = false
-                            onToggleFocusPanel()
-                        },
-                        modifier = Modifier.testTag("menu_item_timer")
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.menu_morning_briefing)) },
-                        leadingIcon = { Icon(Icons.Rounded.WbSunny, contentDescription = null) },
-                        onClick = {
-                            menuExpanded = false
-                            onOpenMorningBriefing()
-                        },
-                        modifier = Modifier.testTag("menu_item_briefing")
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.menu_outreach_helper)) },
-                        leadingIcon = { Icon(Icons.Rounded.BusinessCenter, contentDescription = null) },
-                        onClick = {
-                            menuExpanded = false
-                            onOpenOutreach()
-                        },
-                        modifier = Modifier.testTag("menu_item_outreach")
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.menu_reminders)) },
-                        leadingIcon = { Icon(Icons.Rounded.Alarm, contentDescription = null) },
-                        onClick = {
-                            menuExpanded = false
-                            onOpenReminders()
-                        },
-                        modifier = Modifier.testTag("menu_item_reminders")
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.menu_motion_panel)) },
-                        leadingIcon = { Icon(Icons.Rounded.AccessibilityNew, contentDescription = null) },
-                        onClick = {
-                            menuExpanded = false
-                            onToggleMotionPanel()
-                        },
-                        modifier = Modifier.testTag("menu_item_motion")
-                    )
-                    DropdownMenuItem(
                         text = {
                             Text(
                                 stringResource(
@@ -264,6 +215,50 @@ fun YunaQuickDock(
                         },
                         modifier = Modifier.testTag("menu_item_sleep")
                     )
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
+                    // ── Tools ──
+                    MenuSectionHeader(
+                        label = stringResource(R.string.menu_group_tools),
+                        tag = "menu_group_tools"
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.menu_morning_briefing)) },
+                        leadingIcon = { Icon(Icons.Rounded.WbSunny, contentDescription = null) },
+                        onClick = {
+                            menuExpanded = false
+                            onOpenMorningBriefing()
+                        },
+                        modifier = Modifier.testTag("menu_item_briefing")
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.menu_reminders)) },
+                        leadingIcon = { Icon(Icons.Rounded.Alarm, contentDescription = null) },
+                        onClick = {
+                            menuExpanded = false
+                            onOpenReminders()
+                        },
+                        modifier = Modifier.testTag("menu_item_reminders")
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.menu_focus_timer)) },
+                        leadingIcon = { Icon(Icons.Rounded.Timer, contentDescription = null) },
+                        onClick = {
+                            menuExpanded = false
+                            onToggleFocusPanel()
+                        },
+                        modifier = Modifier.testTag("menu_item_timer")
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.menu_outreach_helper)) },
+                        leadingIcon = { Icon(Icons.Rounded.BusinessCenter, contentDescription = null) },
+                        onClick = {
+                            menuExpanded = false
+                            onOpenOutreach()
+                        },
+                        modifier = Modifier.testTag("menu_item_outreach")
+                    )
                     DropdownMenuItem(
                         text = {
                             Text(
@@ -279,7 +274,40 @@ fun YunaQuickDock(
                         },
                         modifier = Modifier.testTag("menu_item_pop_out")
                     )
-                    HorizontalDivider()
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
+                    // ── Looks ──
+                    MenuSectionHeader(
+                        label = stringResource(R.string.menu_group_looks),
+                        tag = "menu_group_looks"
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.menu_room)) },
+                        leadingIcon = { Icon(Icons.Rounded.MeetingRoom, contentDescription = null) },
+                        onClick = {
+                            menuExpanded = false
+                            onCycleRoom()
+                        },
+                        modifier = Modifier.testTag("menu_item_room")
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.menu_motion_panel)) },
+                        leadingIcon = { Icon(Icons.Rounded.AccessibilityNew, contentDescription = null) },
+                        onClick = {
+                            menuExpanded = false
+                            onToggleMotionPanel()
+                        },
+                        modifier = Modifier.testTag("menu_item_motion")
+                    )
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
+                    // ── Settings ──
+                    MenuSectionHeader(
+                        label = stringResource(R.string.menu_group_settings),
+                        tag = "menu_group_settings"
+                    )
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.menu_settings)) },
                         leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
@@ -293,4 +321,16 @@ fun YunaQuickDock(
             }
         }
     }
+}
+
+@Composable
+private fun MenuSectionHeader(label: String, tag: String) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier
+            .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 0.dp)
+            .testTag(tag)
+    )
 }

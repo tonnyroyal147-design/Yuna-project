@@ -116,4 +116,38 @@ class AiKeyStore(
     fun deleteAllKeys() {
         prefs.edit().clear().apply()
     }
+
+    fun saveNamedKey(slot: String, rawKey: String): Boolean {
+        val safeSlot = slot.trim().lowercase().replace(Regex("[^a-z0-9_]"), "")
+        if (safeSlot.isBlank()) return false
+        val trimmed = rawKey.trim()
+        if (trimmed.isBlank()) {
+            deleteNamedKey(safeSlot)
+            return true
+        }
+        return runCatching {
+            val encrypted = cipher.encrypt(trimmed)
+            prefs.edit().putString("${KEY_PREFIX}named_$safeSlot", encrypted).apply()
+            true
+        }.getOrDefault(false)
+    }
+
+    fun getNamedKey(slot: String): String? {
+        val safeSlot = slot.trim().lowercase().replace(Regex("[^a-z0-9_]"), "")
+        if (safeSlot.isBlank()) return null
+        val blob = prefs.getString("${KEY_PREFIX}named_$safeSlot", null)?.takeIf { it.isNotBlank() } ?: return null
+        return cipher.decrypt(blob)?.takeIf { it.isNotBlank() }
+    }
+
+    fun hasNamedKey(slot: String): Boolean {
+        val safeSlot = slot.trim().lowercase().replace(Regex("[^a-z0-9_]"), "")
+        if (safeSlot.isBlank()) return false
+        return !prefs.getString("${KEY_PREFIX}named_$safeSlot", null).isNullOrBlank()
+    }
+
+    fun deleteNamedKey(slot: String) {
+        val safeSlot = slot.trim().lowercase().replace(Regex("[^a-z0-9_]"), "")
+        if (safeSlot.isBlank()) return
+        prefs.edit().remove("${KEY_PREFIX}named_$safeSlot").apply()
+    }
 }

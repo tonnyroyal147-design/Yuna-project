@@ -115,6 +115,7 @@ fun YunaSettingsSheet(
     onToggleVoiceReplies: (Boolean) -> Unit,
     onAddWidgetClick: () -> Unit,
     onOpenAiModels: () -> Unit = {},
+    onOpenVoice: () -> Unit = {},
     onToggleWakeWord: (Boolean) -> Unit = {},
     onWakeWordSensitivityChange: (Float) -> Unit = {},
     onToggleWakeWordLowBattery: (Boolean) -> Unit = {},
@@ -123,6 +124,9 @@ fun YunaSettingsSheet(
     onToggleFloatingOverlay: () -> Unit = {},
     onOverlaySizeChange: (Float) -> Unit = {},
     onOverlayOpacityChange: (Float) -> Unit = {},
+    onCalmModeChange: (Boolean) -> Unit = {},
+    onClimbObjectsChange: (Boolean) -> Unit = {},
+    onOpenAccessibilitySettings: () -> Unit = {},
     onClearChat: () -> Unit,
     onForgetMe: () -> Unit
 ) {
@@ -190,8 +194,67 @@ fun YunaSettingsSheet(
                         )
                         val quickLabel = stringResource(state.aiModels.quickProvider.labelRes)
                         val hardLabel = stringResource(state.aiModels.hardProvider.labelRes)
+                        val modeLabel = if (state.aiModels.privateModeEnabled) {
+                            stringResource(R.string.ai_private_mode_active_badge)
+                        } else {
+                            stringResource(state.aiModels.brainMode.labelRes)
+                        }
                         Text(
-                            text = "Quick: $quickLabel • Hard: $hardLabel",
+                            text = "$modeLabel • Quick: $quickLabel • Hard: $hardLabel",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            // Voice settings entry point
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .clickable(onClick = onOpenVoice)
+                    .testTag("open_voice_settings_button")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.GraphicEq,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.settings_voice_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        val activeVoice = state.voiceSettings.resolveSelectedProfile()
+                        Text(
+                            text = "${activeVoice.name} • ${activeVoice.localeLabel}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -211,9 +274,17 @@ fun YunaSettingsSheet(
                 isRunning = state.isFloatingOverlayActive,
                 sizeScale = state.overlaySizeScale,
                 opacity = state.overlayOpacity,
+                calmModeEnabled = state.calmModeEnabled,
+                chibiModeEnabled = state.chibiModeEnabled,
+                climbObjectsEnabled = state.climbObjectsEnabled,
+                ledgeServiceConnected = state.ledgeServiceConnected,
                 onToggleFloating = onToggleFloatingOverlay,
                 onSizeChange = onOverlaySizeChange,
-                onOpacityChange = onOverlayOpacityChange
+                onOpacityChange = onOverlayOpacityChange,
+                onCalmModeChange = onCalmModeChange,
+                onChibiModeChange = onToggleChibiMode,
+                onClimbObjectsChange = onClimbObjectsChange,
+                onOpenAccessibilitySettings = onOpenAccessibilitySettings
             )
 
             // Hey Yuna offline wake-word controls
@@ -936,9 +1007,17 @@ private fun FloatingCompanionSection(
     isRunning: Boolean,
     sizeScale: Float,
     opacity: Float,
+    calmModeEnabled: Boolean,
+    chibiModeEnabled: Boolean,
+    climbObjectsEnabled: Boolean,
+    ledgeServiceConnected: Boolean,
     onToggleFloating: () -> Unit,
     onSizeChange: (Float) -> Unit,
-    onOpacityChange: (Float) -> Unit
+    onOpacityChange: (Float) -> Unit,
+    onCalmModeChange: (Boolean) -> Unit,
+    onChibiModeChange: (Boolean) -> Unit,
+    onClimbObjectsChange: (Boolean) -> Unit,
+    onOpenAccessibilitySettings: () -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(22.dp),
@@ -1022,6 +1101,112 @@ private fun FloatingCompanionSection(
                     color = MaterialTheme.colorScheme.onSurface
                 )
             }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.floating_calm_mode_label),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = stringResource(R.string.floating_calm_mode_desc),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Switch(
+                    checked = calmModeEnabled,
+                    onCheckedChange = onCalmModeChange,
+                    modifier = Modifier.testTag("floating_calm_mode_switch")
+                )
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.floating_chibi_mode_label),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = stringResource(R.string.floating_chibi_mode_desc),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Switch(
+                    checked = chibiModeEnabled,
+                    onCheckedChange = onChibiModeChange,
+                    modifier = Modifier.testTag("floating_chibi_mode_switch")
+                )
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.floating_edge_climb_title),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = stringResource(R.string.floating_edge_climb_note),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Switch(
+                    checked = climbObjectsEnabled,
+                    onCheckedChange = onClimbObjectsChange,
+                    modifier = Modifier.testTag("floating_climb_objects_switch")
+                )
+            }
+            if (climbObjectsEnabled) {
+                Text(
+                    text = stringResource(
+                        if (ledgeServiceConnected) R.string.floating_ledge_status_on
+                        else R.string.floating_ledge_status_needed
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (ledgeServiceConnected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.tertiary
+                    },
+                    modifier = Modifier.testTag("floating_ledge_status_text")
+                )
+                if (!ledgeServiceConnected) {
+                    OutlinedButton(
+                        onClick = onOpenAccessibilitySettings,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("floating_open_accessibility_button")
+                    ) {
+                        Text(stringResource(R.string.floating_open_accessibility))
+                    }
+                }
+            }
+            Text(
+                text = stringResource(R.string.screen_read_one_shot_note),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
