@@ -710,6 +710,7 @@ class FloatingYunaService : Service() {
         avatarView = view
         avatarParams = params
         runCatching { windowManager.addView(view, params) }
+        Floating3D(this, windowManager, view, params).start()
         if (keyboardButtonView == null) {
             attachKeyboardButton()
         }
