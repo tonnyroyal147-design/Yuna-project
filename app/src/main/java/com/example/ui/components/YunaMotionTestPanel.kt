@@ -49,6 +49,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.VrmStageState
+import com.example.model.YunaAnimationCategory
+import com.example.model.YunaAnimationSet
 import com.example.model.YunaMotion
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -61,7 +63,9 @@ fun YunaMotionTestPanel(
     onPickVrmModel: () -> Unit,
     onPickAnimationFile: () -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    previewAnimationSet: YunaAnimationSet? = null,
+    onPreviewAnimationSet: (YunaAnimationSet?) -> Unit = {}
 ) {
     Surface(
         shape = RoundedCornerShape(24.dp),
@@ -196,6 +200,52 @@ fun YunaMotionTestPanel(
                                 }
                             )
                         }
+                    }
+                }
+            }
+
+            // 2D 26-set WebP Animation Previewer (Reactions, Actions, Dances)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(R.string.anim_sets_2d_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (previewAnimationSet != null) {
+                    FilterChip(
+                        selected = false,
+                        onClick = { onPreviewAnimationSet(null) },
+                        label = { Text(stringResource(R.string.anim_sets_clear_preview)) },
+                        modifier = Modifier.testTag("anim_set_auto_reset")
+                    )
+                }
+            }
+            YunaAnimationCategory.entries.forEach { category ->
+                val setsInCategory = YunaAnimationSet.entries.filter { it.category == category }
+                Text(
+                    text = category.label,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                ) {
+                    setsInCategory.forEach { set ->
+                        val isSelected = previewAnimationSet == set
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { onPreviewAnimationSet(if (isSelected) null else set) },
+                            label = { Text(set.label, maxLines = 1) },
+                            modifier = Modifier.testTag("anim_set_chip_${set.id}")
+                        )
                     }
                 }
             }

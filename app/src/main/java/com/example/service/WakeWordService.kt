@@ -41,6 +41,7 @@ import com.example.model.AiFeatureCapability
 import com.example.model.AiProvider
 import com.example.model.AiTaskSlot
 import com.example.model.BrainRouteDecision
+import com.example.model.YunaMemory
 import com.example.wake.DeviceActionExecutor
 import com.example.wake.LockScreenGuard
 import com.example.wake.OfflineCommandRouter
@@ -131,6 +132,8 @@ class WakeWordService : Service() {
     private var pauseOnLowBattery = true
     private var pausedByBattery = false
     private var batteryReceiverRegistered = false
+    @Volatile
+    private var isStopping = false
 
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -589,6 +592,8 @@ class WakeWordService : Service() {
     }
 
     private fun stopAllAndFinish(fromNotification: Boolean) {
+        if (isStopping) return
+        isStopping = true
         listenJob?.cancel()
         releaseAudioRecord()
         releaseWakeLock()
@@ -604,7 +609,7 @@ class WakeWordService : Service() {
         } else {
             WakeWordStateHolder.setStatus(WakeWordRuntimeStatus.OFF)
         }
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         stopSelf()
     }
 
@@ -628,10 +633,12 @@ class WakeWordService : Service() {
     }
 
     private fun updateNotification(contentText: String) {
-        getSystemService(NotificationManager::class.java)?.notify(
-            NOTIFICATION_ID,
-            buildNotification(contentText)
-        )
+        runCatching {
+            getSystemService(NotificationManager::class.java)?.notify(
+                NOTIFICATION_ID,
+                buildNotification(contentText)
+            )
+        }
     }
 
     private fun buildNotification(contentText: String): Notification {

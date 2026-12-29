@@ -152,7 +152,8 @@ class FloatingRadialMenuView(
             val label = TextView(context).apply {
                 text = action.label
                 setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
                 maxLines = 1
                 gravity = Gravity.CENTER
             }

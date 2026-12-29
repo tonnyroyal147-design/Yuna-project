@@ -177,6 +177,30 @@ class AiProviderClient {
         return sb.toString()
     }
 
+    suspend fun generateStructuredReply(
+        provider: AiProvider,
+        rawBaseUrl: String,
+        modelName: String,
+        apiKey: String,
+        systemPrompt: String,
+        userPrompt: String,
+        maxTokens: Int = 220
+    ): String = withContext(Dispatchers.IO) {
+        val baseUrl = AiUrlValidator.validateHttpsBaseUrl(rawBaseUrl).getOrThrow()
+        val chosenModel = modelName.trim().ifBlank { provider.defaultQuickModel }
+        sendChatCompletion(
+            provider = provider,
+            baseUrl = baseUrl,
+            modelName = chosenModel,
+            apiKey = apiKey.trim(),
+            systemPrompt = systemPrompt,
+            history = emptyList(),
+            userMessage = userPrompt,
+            screenFrame = null,
+            maxTokens = maxTokens
+        )
+    }
+
     private fun sendChatCompletion(
         provider: AiProvider,
         baseUrl: String,

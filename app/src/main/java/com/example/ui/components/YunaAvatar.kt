@@ -3,8 +3,10 @@ package com.example.ui.components
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Paint
+import android.graphics.RectF
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -13,10 +15,12 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -38,7 +42,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.animation.YunaAnimFrameLoader
+import com.example.animation.YunaProceduralMotion
 import com.example.model.YunaAccessory
+import com.example.model.YunaAnimationSet
 import com.example.model.YunaCompanionPose
 import com.example.model.YunaExpression
 import com.example.model.YunaOutfit
@@ -55,19 +62,20 @@ import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
-// Subtle chest breathing & weight shift grid (zero arm/leg rotation or invented walk)
+// Subtle chest breathing & gaze mesh (all frames aligned cleanly to 2:3 bounds & grounded feet)
 private const val MESH_COLS = 8
 private const val MESH_ROWS = 12
 private const val VERTEX_COUNT = (MESH_COLS + 1) * (MESH_ROWS + 1)
-private const val SPRITE_W = 512f
-private const val SPRITE_H = 768f
+private const val DESIGN_W = 320f
+private const val DESIGN_H = 480f
 
 /**
- * Lively 2D Yuna companion avatar supporting the original standing expressions plus
- * dedicated companion poses: walking (2-frame stride), sitting, sleeping, waving,
- * cheering, and dangling while dragged.
+ * Lively 2D Yuna companion avatar powered by on-demand single-set WebP frame sequences
+ * (`assets/yuna_anims/<set>/frame_<i>.webp`), procedural breathing, eye blinking,
+ * volume-preserving squash & stretch anchored at Yuna's feet, and short 160ms crossfades.
  */
 @Composable
 fun YunaAvatar(
@@ -94,7 +102,10 @@ fun YunaAvatar(
     nightGlowEnabled: Boolean = false,
     pillowEnabled: Boolean = false,
     selectedAccessory: YunaAccessory = YunaAccessory.NONE,
-    isIdleLeaning: Boolean = false
+    isIdleLeaning: Boolean = false,
+    activeReaction: YunaAnimationSet? = null,
+    previewAnimationSet: YunaAnimationSet? = null,
+    externalLoader: YunaAnimFrameLoader? = null
 ) {
     val context = LocalContext.current
     val smoothVoice by animateFloatAsState(
@@ -105,7 +116,7 @@ fun YunaAvatar(
     val mouthActive = isTalking && smoothVoice > 0.14f
     val effectiveTalking = isTalking || expression == YunaExpression.TALKING
 
-    // Single monotonic clock — never resets on expression or state changes
+    // Single monotonic clock — drives breathing, blinking, and music dance rotation smoothly
     var timeSec by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
         var lastNanos = 0L
@@ -131,7 +142,7 @@ fun YunaAvatar(
         label = "eq_gain"
     )
 
-    // Limited, smooth gaze target
+    // Smooth head/eye gaze tracking
     val smoothLookX = remember { Animatable(0f) }
     val smoothLookY = remember { Animatable(0f) }
     LaunchedEffect(lookTargetX, lookTargetY) {
@@ -149,61 +160,36 @@ fun YunaAvatar(
         }
     }
 
-    // Gentle vertical tap reaction cushion
+    // Volume-preserving squash & stretch impulse + gentle jump on taps & landing
     val jumpY = remember { Animatable(0f) }
+    val squashDelta = remember { Animatable(0f) }
     LaunchedEffect(reactionBurstId) {
         if (reactionBurstId > 0L) {
-            jumpY.animateTo(-12f, tween(130, easing = FastOutSlowInEasing))
-            jumpY.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow))
+            launch {
+                squashDelta.snapTo(-0.075f)
+                squashDelta.animateTo(0.055f, tween(110, easing = FastOutSlowInEasing))
+                squashDelta.animateTo(0f, spring(dampingRatio = 0.58f, stiffness = Spring.StiffnessMedium))
+            }
+            launch {
+                jumpY.animateTo(-12f, tween(120, easing = FastOutSlowInEasing))
+                jumpY.animateTo(0f, spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMediumLow))
+            }
         }
     }
 
-    // Playful surprised wiggle (gentle side-to-side sway + tilt) on torso/leg taps
+    // Playful surprised wiggle on torso/face/leg taps
     val wiggleAmount = remember { Animatable(0f) }
     LaunchedEffect(wiggleBurstId) {
         if (wiggleBurstId > 0L) {
+            launch {
+                squashDelta.snapTo(-0.05f)
+                squashDelta.animateTo(0f, spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMedium))
+            }
             val targets = listOf(-1f, 0.92f, -0.72f, 0.50f, -0.26f, 0f)
             targets.forEach { target ->
                 wiggleAmount.animateTo(target, tween(durationMillis = 72, easing = FastOutSlowInEasing))
             }
         }
-    }
-
-    // Load calm expression sprites + Signature's new companion pose set
-    val bitmaps = remember(context) {
-        mapOf(
-            R.drawable.yuna_body_idle to BitmapFactory.decodeResource(context.resources, R.drawable.yuna_body_idle),
-            R.drawable.yuna_body_happy to BitmapFactory.decodeResource(context.resources, R.drawable.yuna_body_happy),
-            R.drawable.yuna_body_thinking to BitmapFactory.decodeResource(context.resources, R.drawable.yuna_body_thinking),
-            R.drawable.yuna_body_talking to BitmapFactory.decodeResource(context.resources, R.drawable.yuna_body_talking),
-            R.drawable.yuna_body_surprised to BitmapFactory.decodeResource(context.resources, R.drawable.yuna_body_surprised),
-            R.drawable.yuna_body_sleepy to BitmapFactory.decodeResource(context.resources, R.drawable.yuna_body_sleepy),
-            R.drawable.yuna_body_walk1 to BitmapFactory.decodeResource(context.resources, R.drawable.yuna_body_walk1),
-            R.drawable.yuna_body_walk2 to BitmapFactory.decodeResource(context.resources, R.drawable.yuna_body_walk2),
-            R.drawable.yuna_pose_sitting to BitmapFactory.decodeResource(context.resources, R.drawable.yuna_pose_sitting),
-            R.drawable.yuna_pose_sleeping to BitmapFactory.decodeResource(context.resources, R.drawable.yuna_pose_sleeping),
-            R.drawable.yuna_pose_waving to BitmapFactory.decodeResource(context.resources, R.drawable.yuna_pose_waving),
-            R.drawable.yuna_pose_cheering to BitmapFactory.decodeResource(context.resources, R.drawable.yuna_pose_cheering),
-            R.drawable.yuna_pose_dangling to BitmapFactory.decodeResource(context.resources, R.drawable.yuna_pose_dangling),
-            R.drawable.img_yuna_outfit_idol to BitmapFactory.decodeResource(context.resources, R.drawable.img_yuna_outfit_idol),
-            R.drawable.img_yuna_idol_happy to BitmapFactory.decodeResource(context.resources, R.drawable.img_yuna_idol_happy),
-            R.drawable.img_yuna_idol_talking to BitmapFactory.decodeResource(context.resources, R.drawable.img_yuna_idol_talking),
-            R.drawable.img_yuna_idol_sleepy to BitmapFactory.decodeResource(context.resources, R.drawable.img_yuna_idol_sleepy),
-            R.drawable.img_yuna_idol_thinking to BitmapFactory.decodeResource(context.resources, R.drawable.img_yuna_idol_thinking),
-            R.drawable.img_yuna_idol_surprised to BitmapFactory.decodeResource(context.resources, R.drawable.img_yuna_idol_surprised),
-            R.drawable.img_yuna_outfit_cozy to BitmapFactory.decodeResource(context.resources, R.drawable.img_yuna_outfit_cozy),
-            R.drawable.img_yuna_cozy_happy to BitmapFactory.decodeResource(context.resources, R.drawable.img_yuna_cozy_happy),
-            R.drawable.img_yuna_cozy_talking to BitmapFactory.decodeResource(context.resources, R.drawable.img_yuna_cozy_talking),
-            R.drawable.img_yuna_cozy_sleepy to BitmapFactory.decodeResource(context.resources, R.drawable.img_yuna_cozy_sleepy),
-            R.drawable.img_yuna_cozy_thinking to BitmapFactory.decodeResource(context.resources, R.drawable.img_yuna_cozy_thinking),
-            R.drawable.img_yuna_cozy_surprised to BitmapFactory.decodeResource(context.resources, R.drawable.img_yuna_cozy_surprised),
-            R.drawable.img_yuna_outfit_cyber to BitmapFactory.decodeResource(context.resources, R.drawable.img_yuna_outfit_cyber),
-            R.drawable.img_yuna_cyber_happy to BitmapFactory.decodeResource(context.resources, R.drawable.img_yuna_cyber_happy),
-            R.drawable.img_yuna_cyber_talking to BitmapFactory.decodeResource(context.resources, R.drawable.img_yuna_cyber_talking),
-            R.drawable.img_yuna_cyber_sleepy to BitmapFactory.decodeResource(context.resources, R.drawable.img_yuna_cyber_sleepy),
-            R.drawable.img_yuna_cyber_thinking to BitmapFactory.decodeResource(context.resources, R.drawable.img_yuna_cyber_thinking),
-            R.drawable.img_yuna_cyber_surprised to BitmapFactory.decodeResource(context.resources, R.drawable.img_yuna_cyber_surprised)
-        )
     }
 
     val effectivePose = when {
@@ -222,27 +208,47 @@ fun YunaAvatar(
         effectivePose != YunaCompanionPose.SLEEPING &&
         effectivePose != YunaCompanionPose.DANGLING &&
         effectivePose != YunaCompanionPose.WALKING &&
-        effectivePose != YunaCompanionPose.SITTING
+        effectivePose != YunaCompanionPose.SITTING &&
+        previewAnimationSet == null
 
-    // Use full custom companion pose sprites for Signature outfit; fallback gracefully for other outfits
-    val activeRes = if (outfit == YunaOutfit.SIGNATURE) {
+    val danceSet = if (canDanceNow) YunaAnimationSet.danceForClockSeconds(timeSec) else null
+
+    val targetAnimSet: YunaAnimationSet? = if (outfit == YunaOutfit.SIGNATURE && effectivePose != YunaCompanionPose.DANGLING) {
         when {
-            effectivePose == YunaCompanionPose.DANGLING -> R.drawable.yuna_pose_dangling
-            effectivePose == YunaCompanionPose.SLEEPING -> R.drawable.yuna_pose_sleeping
-            expression == YunaExpression.SURPRISED -> R.drawable.yuna_body_surprised
-            expression == YunaExpression.THINKING -> R.drawable.yuna_body_thinking
-            mouthActive || expression == YunaExpression.TALKING -> R.drawable.yuna_body_talking
-            effectivePose == YunaCompanionPose.CHEERING -> R.drawable.yuna_pose_cheering
-            effectivePose == YunaCompanionPose.WAVING -> R.drawable.yuna_pose_waving
-            effectivePose == YunaCompanionPose.SITTING -> R.drawable.yuna_pose_sitting
-            effectivePose == YunaCompanionPose.WALKING -> {
-                if (walkFrame % 2 == 0) R.drawable.yuna_body_walk1 else R.drawable.yuna_body_walk2
-            }
-            canDanceNow || expression == YunaExpression.HAPPY -> R.drawable.yuna_body_happy
-            else -> R.drawable.yuna_body_idle
+            previewAnimationSet != null -> previewAnimationSet
+            effectivePose == YunaCompanionPose.SLEEPING -> YunaAnimationSet.SLEEPY
+            expression == YunaExpression.THINKING -> YunaAnimationSet.THINKING
+            expression == YunaExpression.SURPRISED -> YunaAnimationSet.SURPRISED
+            effectivePose == YunaCompanionPose.WALKING -> YunaAnimationSet.WALK
+            activeReaction != null && !mouthActive && !isListening -> activeReaction
+            mouthActive || expression == YunaExpression.TALKING -> YunaAnimationSet.NOD
+            danceSet != null -> danceSet
+            effectivePose == YunaCompanionPose.CHEERING -> YunaAnimationSet.CLAP
+            effectivePose == YunaCompanionPose.WAVING -> YunaAnimationSet.WAVE
+            effectivePose == YunaCompanionPose.SITTING -> YunaAnimationSet.SIT
+            expression == YunaExpression.HAPPY -> YunaAnimationSet.HAPPY
+            else -> YunaAnimationSet.STAND
         }
     } else {
-        when {
+        null
+    }
+
+    // Load ONLY ONE WebP animation set at a time; previous set is recycled immediately on switch or unmount
+    val frameLoader = remember(context, externalLoader) {
+        externalLoader ?: YunaAnimFrameLoader(context.assets)
+    }
+    DisposableEffect(frameLoader, externalLoader) {
+        onDispose {
+            if (externalLoader == null) {
+                frameLoader.release()
+            }
+        }
+    }
+
+    // Single-bitmap fallback for non-Signature outfits OR DANGLING pose (recycles prior bitmap immediately)
+    val singleFallbackRes: Int? = when {
+        outfit == YunaOutfit.SIGNATURE && effectivePose == YunaCompanionPose.DANGLING -> R.drawable.yuna_pose_dangling
+        outfit != YunaOutfit.SIGNATURE -> when {
             isDragged || expression == YunaExpression.SURPRISED -> outfit.surprisedRes
             expression == YunaExpression.THINKING -> outfit.thinkingRes
             mouthActive || expression == YunaExpression.TALKING -> outfit.talkingRes
@@ -250,24 +256,106 @@ fun YunaAvatar(
             canDanceNow || expression == YunaExpression.HAPPY || effectivePose == YunaCompanionPose.CHEERING || effectivePose == YunaCompanionPose.WAVING -> outfit.happyRes
             else -> outfit.previewRes
         }
+        else -> null
     }
 
-    // Soft opacity/scale cushion on pose change so transitions never snap harshly (skip pop mid-walk stride)
-    val swapPop = remember { Animatable(1f) }
-    var lastPoseRes by remember { mutableIntStateOf(activeRes) }
-    LaunchedEffect(activeRes) {
-        if (activeRes != lastPoseRes) {
-            val isStrideSwap = (activeRes == R.drawable.yuna_body_walk1 || activeRes == R.drawable.yuna_body_walk2) &&
-                (lastPoseRes == R.drawable.yuna_body_walk1 || lastPoseRes == R.drawable.yuna_body_walk2)
-            lastPoseRes = activeRes
-            if (!isStrideSwap) {
-                swapPop.snapTo(0.98f)
-                swapPop.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow))
+    var singleFallbackBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(singleFallbackRes) {
+        val prev = singleFallbackBitmap
+        singleFallbackBitmap = if (singleFallbackRes != null) {
+            BitmapFactory.decodeResource(context.resources, singleFallbackRes)
+        } else {
+            null
+        }
+        if (prev != null && !prev.isRecycled) {
+            prev.recycle()
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            singleFallbackBitmap?.let { if (!it.isRecycled) it.recycle() }
+            singleFallbackBitmap = null
+        }
+    }
+
+    // Frame stepping + 160ms crossfade snapshot lifecycle
+    var currentFrames by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
+    var activeSetShown by remember { mutableStateOf<YunaAnimationSet?>(null) }
+    var currentFrameIdx by remember { mutableIntStateOf(0) }
+    var crossfadePrevBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    val crossfadeAlpha = remember { Animatable(1f) }
+
+    LaunchedEffect(targetAnimSet) {
+        val nextSet = targetAnimSet
+        if (nextSet == null) {
+            crossfadePrevBitmap?.let { if (!it.isRecycled) it.recycle() }
+            crossfadePrevBitmap = null
+            currentFrames = emptyList()
+            activeSetShown = null
+            return@LaunchedEffect
+        }
+
+        val prevSet = activeSetShown
+        val isSetSwitch = prevSet != null && prevSet != nextSet
+        val snap = if (isSetSwitch && prevSet != null) {
+            frameLoader.copyFrameSnapshot(prevSet, currentFrameIdx)
+        } else {
+            null
+        }
+
+        // Recycle any lingering crossfade snapshot first
+        crossfadePrevBitmap?.let { if (!it.isRecycled) it.recycle() }
+        crossfadePrevBitmap = snap
+
+        val decoded = frameLoader.getOrLoadSet(nextSet)
+        currentFrames = decoded
+        activeSetShown = nextSet
+        currentFrameIdx = 0
+
+        if (snap != null) {
+            launch {
+                crossfadeAlpha.snapTo(0f)
+                crossfadeAlpha.animateTo(
+                    1f,
+                    tween(durationMillis = YunaProceduralMotion.CROSSFADE_DURATION_MS.toInt(), easing = LinearEasing)
+                )
+                if (crossfadePrevBitmap === snap) {
+                    crossfadePrevBitmap = null
+                }
+                if (!snap.isRecycled) snap.recycle()
+            }
+            launch {
+                squashDelta.snapTo(-0.042f)
+                squashDelta.animateTo(0f, spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMedium))
+            }
+        } else {
+            crossfadeAlpha.snapTo(1f)
+        }
+
+        if (decoded.size > 1) {
+            val startMs = System.currentTimeMillis()
+            while (true) {
+                delay(nextSet.frameDurationMs)
+                val elapsed = System.currentTimeMillis() - startMs
+                val nextIdx = YunaProceduralMotion.frameIndexForElapsed(elapsed, nextSet)
+                if (nextIdx != currentFrameIdx) {
+                    currentFrameIdx = nextIdx
+                }
+                if (!nextSet.looping && nextIdx >= decoded.size - 1) {
+                    break
+                }
             }
         }
     }
 
-    // Tap sparkle burst
+    DisposableEffect(Unit) {
+        onDispose {
+            crossfadePrevBitmap?.let { if (!it.isRecycled) it.recycle() }
+            crossfadePrevBitmap = null
+        }
+    }
+
+    // Gentle sparkle burst on tap
     var burstAlpha by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(reactionBurstId) {
         if (reactionBurstId > 0L) {
@@ -281,17 +369,20 @@ fun YunaAvatar(
 
     val verts = remember { FloatArray(VERTEX_COUNT * 2) }
     val paint = remember { Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG) }
+    val crossfadePaint = remember { Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG) }
+    val dstRect = remember { RectF() }
 
     val accentColor = when {
         isSharingScreen -> YunaHoodieMint
         isListening -> YunaHoodiePink
         effectiveTalking -> YunaEyeMintSpark
-        expression == YunaExpression.HAPPY -> YunaStarGold
+        expression == YunaExpression.HAPPY || danceSet != null -> YunaStarGold
         else -> YunaHairBase
     }
 
     val breathFreq = 2.0f * PI.toFloat() / 3.4f
     val weightShiftFreq = 2.0f * PI.toFloat() / 7.2f
+    val footPinRatio = YunaAnimationSet.GROUNDED_FOOT_Y_FRACTION
 
     Box(
         contentAlignment = Alignment.Center,
@@ -299,11 +390,11 @@ fun YunaAvatar(
             .fillMaxSize()
             .semantics { contentDescription = accessibilityLabel }
     ) {
-        // Ambient aura glow, sneaker contact shadow, and voice-volume equalizer ring
+        // Ambient aura glow, sneaker contact shadow, floating pillow, and voice equalizer
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val scaleFit = min(size.width / SPRITE_W, size.height / SPRITE_H)
-            val drawW = SPRITE_W * scaleFit
-            val drawH = SPRITE_H * scaleFit
+            val scaleFit = min(size.width / DESIGN_W, size.height / DESIGN_H)
+            val drawW = DESIGN_W * scaleFit
+            val drawH = DESIGN_H * scaleFit
             val left = (size.width - drawW) / 2f
             val top = (size.height - drawH) / 2f
             val cx = size.width / 2f
@@ -341,7 +432,7 @@ fun YunaAvatar(
 
             val liftFactor = (abs(jumpY.value) / 90f + if (isDragged) 0.28f else 0f).coerceIn(0f, 0.5f)
             val shadowW = drawW * 0.52f * (1f - liftFactor * 0.4f)
-            val shadowH = (14f * scaleFit).coerceAtLeast(8f) * (1f - liftFactor * 0.3f)
+            val shadowH = (10f * scaleFit).coerceAtLeast(6f) * (1f - liftFactor * 0.3f)
             drawOval(
                 brush = Brush.radialGradient(
                     colors = listOf(
@@ -349,27 +440,27 @@ fun YunaAvatar(
                         accentColor.copy(alpha = 0.12f * (1f - liftFactor)),
                         Color.Transparent
                     ),
-                    center = Offset(cx, top + drawH * 0.945f),
+                    center = Offset(cx, top + drawH * footPinRatio),
                     radius = shadowW * 0.55f
                 ),
-                topLeft = Offset(cx - shadowW / 2f, top + drawH * 0.945f - shadowH / 2f),
+                topLeft = Offset(cx - shadowW / 2f, top + drawH * footPinRatio - shadowH / 2f),
                 size = Size(shadowW, shadowH)
             )
 
             if (pillowEnabled && effectivePose != YunaCompanionPose.DANGLING) {
-                val pillowBob = sin(timeSec * 2.2f) * 3.5f * scaleFit
+                val pillowBob = sin(timeSec * 2.2f) * 3.0f * scaleFit
                 val pillowY = top + drawH * (
                     when (effectivePose) {
                         YunaCompanionPose.SLEEPING -> 0.80f
-                        YunaCompanionPose.SITTING -> 0.84f
-                        else -> 0.92f
+                        YunaCompanionPose.SITTING -> 0.85f
+                        else -> 0.93f
                     }
                 ) + pillowBob
                 drawFloatingPillow(
                     cx = cx,
                     cy = pillowY,
                     width = drawW * 0.78f,
-                    height = (26f * scaleFit).coerceAtLeast(14f)
+                    height = (18f * scaleFit).coerceAtLeast(12f)
                 )
             }
 
@@ -405,7 +496,6 @@ fun YunaAvatar(
                 drawCleanSpark(Offset(left + drawW * 0.72f, top + drawH * 0.08f - rise * 0.8f), 6.dp.toPx(), YunaHoodiePink.copy(alpha = burstAlpha))
             }
 
-            // Gentle drifting music notes only when actively grooving to music
             if (canDanceNow) {
                 val noteCycle1 = (timeSec * 0.55f) % 1f
                 val noteCycle2 = (timeSec * 0.55f + 0.5f) % 1f
@@ -424,32 +514,17 @@ fun YunaAvatar(
             }
         }
 
-        // Smooth pose rendering matched to what Yuna is doing right now:
-        // collar-anchored pendulum sway when dangling, directional flip when walking,
-        // varied multi-phrase groove only when idle with music playing, subtle nod when talking,
-        // slight curious tilt when thinking, and damped wiggle on torso/leg taps.
         val isDangling = effectivePose == YunaCompanionPose.DANGLING
-        val musicPhase = ((timeSec / 4.2f).toInt() % 3)
-        val flipX = if (outfit == YunaOutfit.SIGNATURE && effectivePose == YunaCompanionPose.WALKING && facingRight) -1f else 1f
-        val walkBobY = if (effectivePose == YunaCompanionPose.WALKING) abs(sin(timeSec * 7.2f)) * -5.5f else 0f
-        val talkBobY = if (mouthActive && !isDangling && effectivePose != YunaCompanionPose.SLEEPING) abs(sin(timeSec * 6.0f)) * -2.5f else 0f
-        val musicBobY = if (canDanceNow) {
-            when (musicPhase) {
-                0 -> abs(sin(timeSec * 4.4f)) * -3.5f // soft side-sway groove
-                1 -> abs(sin(timeSec * 5.6f)) * -7.0f // upbeat bounce
-                else -> abs(sin(timeSec * 3.1f)) * -2.0f // calm chill nod
-            }
-        } else 0f
-        val musicTiltDeg = if (canDanceNow) {
-            when (musicPhase) {
-                0 -> sin(timeSec * 2.2f) * 3.6f
-                1 -> sin(timeSec * 2.8f) * 2.2f
-                else -> sin(timeSec * 1.6f) * 1.4f
-            }
-        } else 0f
+        val isWalkingSet = activeSetShown == YunaAnimationSet.WALK || activeSetShown == YunaAnimationSet.RUN || effectivePose == YunaCompanionPose.WALKING
+        val flipX = if (outfit == YunaOutfit.SIGNATURE && isWalkingSet && !facingRight) -1f else 1f
+        val walkBobY = if (isWalkingSet) abs(sin(timeSec * 7.2f)) * -2.2f else 0f
+        val talkBobY = if (mouthActive && !isDangling && effectivePose != YunaCompanionPose.SLEEPING) abs(sin(timeSec * 6.0f)) * -2.0f else 0f
+        val (breathSx, breathSy) = YunaProceduralMotion.breathingOffset(timeSec, motionGain * 0.2f)
+        val (squashSx, squashSy) = YunaProceduralMotion.squashStretchScale(squashDelta.value)
+
         val activityTiltDeg = when {
-            isDangling || effectivePose == YunaCompanionPose.SLEEPING -> 0f
-            expression == YunaExpression.THINKING -> -2.6f + sin(timeSec * 1.4f) * 0.7f
+            isDangling || effectivePose == YunaCompanionPose.SLEEPING || danceSet != null -> 0f
+            expression == YunaExpression.THINKING -> -2.0f + sin(timeSec * 1.4f) * 0.6f
             isListening -> 1.5f
             else -> 0f
         }
@@ -475,44 +550,55 @@ fun YunaAvatar(
             animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessLow),
             label = "idle_lean_tilt"
         )
-        if (nightGlowEnabled) {
-            Box(modifier = Modifier.testTag("yuna_night_glow"))
+
+        if (nightGlowEnabled) Box(modifier = Modifier.testTag("yuna_night_glow"))
+        if (chibiModeEnabled) Box(modifier = Modifier.testTag("yuna_chibi_active"))
+        if (pillowEnabled) Box(modifier = Modifier.testTag("yuna_pillow_active"))
+        if (selectedAccessory != YunaAccessory.NONE) Box(modifier = Modifier.testTag("yuna_accessory_${selectedAccessory.id}"))
+        if (isIdleLeaning) Box(modifier = Modifier.testTag("yuna_idle_leaning"))
+        activeSetShown?.let { setShown ->
+            Box(modifier = Modifier.testTag("yuna_anim_set_${setShown.id}"))
         }
-        if (chibiModeEnabled) {
-            Box(modifier = Modifier.testTag("yuna_chibi_active"))
-        }
-        if (pillowEnabled) {
-            Box(modifier = Modifier.testTag("yuna_pillow_active"))
-        }
-        if (selectedAccessory != YunaAccessory.NONE) {
-            Box(modifier = Modifier.testTag("yuna_accessory_${selectedAccessory.id}"))
-        }
-        if (isIdleLeaning) {
-            Box(modifier = Modifier.testTag("yuna_idle_leaning"))
-        }
+
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    scaleY = swapPop.value * chibiScaleY * leanScale
-                    scaleX = swapPop.value * flipX * chibiScaleX * leanScale
+                    scaleY = chibiScaleY * leanScale * squashSy * breathSy
+                    scaleX = flipX * chibiScaleX * leanScale * squashSx * breathSx
                     translationX = if (isDangling) 0f else wiggleShiftDp.dp.toPx()
-                    rotationZ = if (isDangling) dragTiltDeg.coerceIn(-18f, 18f) else (musicTiltDeg + activityTiltDeg + wiggleTiltDeg + leanTiltDeg)
-                    transformOrigin = if (isDangling) TransformOrigin(0.5f, 0.14f) else TransformOrigin(0.5f, 0.94f)
+                    rotationZ = if (isDangling) dragTiltDeg.coerceIn(-18f, 18f) else (activityTiltDeg + wiggleTiltDeg + leanTiltDeg)
+                    transformOrigin = if (isDangling) TransformOrigin(0.5f, 0.14f) else TransformOrigin(0.5f, footPinRatio)
                 }
         ) {
-            val bmp: Bitmap = bitmaps[activeRes] ?: return@Canvas
-            val scaleFit = min(size.width / SPRITE_W, size.height / SPRITE_H)
-            val drawW = SPRITE_W * scaleFit
-            val drawH = SPRITE_H * scaleFit
+            val activeBitmap: Bitmap? = if (targetAnimSet != null && currentFrames.isNotEmpty()) {
+                val safeIdx = currentFrameIdx.coerceIn(0, currentFrames.lastIndex)
+                currentFrames[safeIdx].takeIf { !it.isRecycled }
+            } else {
+                singleFallbackBitmap?.takeIf { !it.isRecycled }
+            }
+            val bmp = activeBitmap ?: return@Canvas
+
+            val scaleFit = min(size.width / DESIGN_W, size.height / DESIGN_H)
+            val drawW = DESIGN_W * scaleFit
+            val drawH = DESIGN_H * scaleFit
             val left = (size.width - drawW) / 2f
             val top = (size.height - drawH) / 2f
 
-            val breath = sin(timeSec * breathFreq) * motionGain
-            val weightShift = if (effectivePose == YunaCompanionPose.SITTING || effectivePose == YunaCompanionPose.SLEEPING || isDangling) {
+            // Draw outgoing transition frame fading out briefly during 160ms crossfade
+            val prevSnap = crossfadePrevBitmap
+            val cfAlpha = crossfadeAlpha.value
+            if (prevSnap != null && !prevSnap.isRecycled && cfAlpha < 0.99f) {
+                crossfadePaint.alpha = ((1f - cfAlpha) * 255f).roundToInt().coerceIn(0, 255)
+                dstRect.set(left, top, left + drawW, top + drawH)
+                drawContext.canvas.nativeCanvas.drawBitmap(prevSnap, null, dstRect, crossfadePaint)
+            }
+
+            val breath = sin(timeSec * breathFreq) * motionGain * 0.15f
+            val weightShift = if (effectivePose == YunaCompanionPose.SITTING || effectivePose == YunaCompanionPose.SLEEPING || isDangling || danceSet != null) {
                 0f
             } else {
-                sin(timeSec * weightShiftFreq) * motionGain
+                sin(timeSec * weightShiftFreq) * motionGain * 0.15f
             }
             val gazeX = smoothLookX.value.coerceIn(-1f, 1f) * if (flipX < 0f) -1f else 1f
             val gazeY = (smoothLookY.value + if (effectivePose == YunaCompanionPose.SLEEPING) 0.14f else 0f).coerceIn(-1f, 1f)
@@ -521,8 +607,8 @@ fun YunaAvatar(
             for (row in 0..MESH_ROWS) {
                 val v = row.toFloat() / MESH_ROWS
                 val baseY = top + v * drawH
-                val heightAboveFeet = (1f - v).pow(1.0f)
-                val headEnv = exp(-((v - 0.14f) / 0.16f).pow(2f))
+                val heightAboveFeet = (footPinRatio - v).coerceAtLeast(0f)
+                val headEnv = exp(-((v - 0.15f) / 0.16f).pow(2f))
                 val chestEnv = exp(-((v - 0.34f) / 0.16f).pow(2f))
 
                 for (col in 0..MESH_COLS) {
@@ -530,24 +616,21 @@ fun YunaAvatar(
                     val baseX = left + u * drawW
                     val cu = u - 0.5f
 
-                    // Slight relaxed weight shift anchored at feet
-                    var dx = weightShift * 2.4f * heightAboveFeet
-                    var dy = (jumpY.value + walkBobY + talkBobY + musicBobY) * scaleFit
+                    var dx = weightShift * 0.4f * heightAboveFeet
+                    var dy = ((jumpY.value * 0.65f) + walkBobY + talkBobY) * scaleFit
 
-                    // Soft chest breathing only (zero arm/leg swing rotations)
-                    dy -= breath * 3.0f * chestEnv
-                    dx += cu * breath * 4.5f * chestEnv
+                    dy -= breath * 0.3f * chestEnv
+                    dx += cu * breath * 0.4f * chestEnv
 
-                    // Smooth, clamped head gaze tracking
-                    dx += gazeX * 4.2f * headEnv
-                    dy += gazeY * 2.8f * headEnv
+                    dx += gazeX * 2.8f * headEnv
+                    dy += gazeY * 1.9f * headEnv
 
                     verts[idx++] = baseX + dx * scaleFit
                     verts[idx++] = baseY + dy * scaleFit
                 }
             }
 
-            paint.alpha = 255
+            paint.alpha = (cfAlpha * 255f).roundToInt().coerceIn(0, 255)
             drawContext.canvas.nativeCanvas.drawBitmapMesh(
                 bmp,
                 MESH_COLS,
@@ -559,7 +642,25 @@ fun YunaAvatar(
                 paint
             )
 
-            // Draw selected original hat or halo aligned above Yuna's crown
+            // Procedural blinking on open-eye frontal poses (skipped when sleeping/laughing/crying/yawning/spinning)
+            val supportsBlink = outfit == YunaOutfit.SIGNATURE &&
+                (activeSetShown?.supportsBlink == true) &&
+                !isDangling &&
+                !isWalkingSet
+            val blink = YunaProceduralMotion.blinkClosureAt(timeSec, supportsBlink)
+            if (blink > 0.08f) {
+                drawSoftEyelidBlink(
+                    left = left,
+                    top = top,
+                    drawW = drawW,
+                    drawH = drawH,
+                    gazeOffsetX = gazeX * 2.8f * scaleFit,
+                    gazeOffsetY = (gazeY * 1.9f + (jumpY.value * 0.65f) + talkBobY) * scaleFit,
+                    closure = blink
+                )
+            }
+
+            // Draw selected hat or halo aligned above Yuna's crown
             if (selectedAccessory != YunaAccessory.NONE) {
                 val crownFraction = when (effectivePose) {
                     YunaCompanionPose.SLEEPING -> 0.28f
@@ -567,17 +668,55 @@ fun YunaAvatar(
                     YunaCompanionPose.DANGLING -> 0.08f
                     else -> 0.09f
                 }
-                val crownX = (size.width / 2f) + gazeX * 4.2f * scaleFit
-                val crownY = top + drawH * crownFraction + (jumpY.value + walkBobY + musicBobY) * scaleFit
+                val crownX = (size.width / 2f) + gazeX * 2.8f * scaleFit
+                val crownY = top + drawH * crownFraction + ((jumpY.value * 0.65f) + walkBobY + talkBobY) * scaleFit
                 drawYunaAccessory(
                     accessory = selectedAccessory,
                     crownX = crownX,
                     crownY = crownY,
                     headW = drawW * 0.44f,
-                    bobOffset = sin(timeSec * 2.8f) * 2.5f * scaleFit
+                    bobOffset = sin(timeSec * 2.8f) * 2.0f * scaleFit
                 )
             }
         }
+    }
+}
+
+internal fun DrawScope.drawSoftEyelidBlink(
+    left: Float,
+    top: Float,
+    drawW: Float,
+    drawH: Float,
+    gazeOffsetX: Float,
+    gazeOffsetY: Float,
+    closure: Float
+) {
+    val eyeY = top + drawH * 0.171f + gazeOffsetY
+    val leftEyeCx = left + drawW * 0.450f + gazeOffsetX
+    val rightEyeCx = left + drawW * 0.550f + gazeOffsetX
+    val eyeHalfW = drawW * 0.036f
+    val lidH = drawH * 0.020f * closure
+    val lashColor = Color(0xFF3E2B56).copy(alpha = (0.72f * closure).coerceIn(0f, 0.85f))
+    val lidFill = Color(0xFFFCE9E6).copy(alpha = (0.72f * closure).coerceIn(0f, 0.82f))
+
+    listOf(leftEyeCx, rightEyeCx).forEach { ecx ->
+        drawOval(
+            color = lidFill,
+            topLeft = Offset(ecx - eyeHalfW, eyeY - lidH * 0.65f),
+            size = Size(eyeHalfW * 2f, lidH * 1.3f)
+        )
+        val arc = Path().apply {
+            moveTo(ecx - eyeHalfW, eyeY)
+            quadraticTo(ecx, eyeY + lidH * 0.7f, ecx + eyeHalfW, eyeY)
+        }
+        drawPath(
+            path = arc,
+            color = lashColor,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(
+                width = (drawW * 0.011f).coerceAtLeast(1.8f),
+                cap = StrokeCap.Round
+            )
+        )
     }
 }
 

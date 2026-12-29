@@ -135,6 +135,9 @@ object DeviceActionExecutor {
                 }
             }
             is OfflineCommand.Media -> dispatchMedia(context, command.action)
+            is OfflineCommand.OpenApp ->
+                if (isLocked) "Unlock your phone first, then ask me again."
+                else AppOpener.open(context, command.name)
         }
     }
 

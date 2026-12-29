@@ -108,6 +108,7 @@ fun YunaVoiceScreen(
     onImportPiperFolder: () -> Unit,
     onImportPiperZip: () -> Unit,
     onDismissFallbackNotice: () -> Unit,
+    privateModeEnabled: Boolean = false,
     sherpaBundled: Boolean = remember { SherpaOnnxTtsEngine.isNativeLibraryBundled() }
 ) {
     BackHandler(onBack = onClose)
@@ -177,6 +178,35 @@ fun YunaVoiceScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+                }
+
+                if (privateModeEnabled) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("voice_private_mode_banner")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.voice_private_mode_banner),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
                     }
                 }
 

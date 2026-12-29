@@ -19,16 +19,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.webkit.WebViewAssetLoader
+import com.example.data.VrmStorageManager
 import com.example.model.VrmBridgeCommand
 import org.json.JSONObject
+import java.io.FileInputStream
 
 private const val VRM_STAGE_URL = "https://appassets.androidplatform.net/assets/yuna_vrm/index.html"
 private const val JS_BRIDGE_NAME = "YunaAndroid"
 
 /**
  * Transparent Android WebView hosting Three.js + @pixiv/three-vrm + @pixiv/three-vrm-animation.
- * Assets are served securely via WebViewAssetLoader with file/content access disabled.
+ * - Serves bundled assets and app-private saved .vrm models securely via WebViewAssetLoader.
+ * - Forwards mood, gaze, lip-sync, bottom inset fraction, and motion commands.
+ * - Automatically pauses rendering when lifecycle moves to background/hidden.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -36,23 +43,44 @@ fun YunaVrmWebView(
     lookTargetX: Float,
     lookTargetY: Float,
     voiceVolume: Float,
+    moodName: String = "idle",
+    bottomInsetFraction: Float = 0f,
     pendingCommand: VrmBridgeCommand?,
     onCommandDispatched: (Long) -> Unit,
     onVrmStatusJson: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var pageReady by remember { mutableStateOf(false) }
 
     val assetLoader = remember(context) {
         WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context))
+            .addPathHandler("/yuna-model/") { path ->
+                val safeFile = VrmStorageManager.resolveSafeLocalVrmFile(context, path)
+                    ?: return@addPathHandler null
+                WebResourceResponse(
+                    "application/octet-stream",
+                    null,
+                    200,
+                    "OK",
+                    mapOf("Cache-Control" to "no-store"),
+                    FileInputStream(safeFile)
+                )
+            }
             .build()
     }
 
+    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     val jsBridge = remember(onVrmStatusJson) {
         object {
+            @JavascriptInterface
+            fun onStageReady() {
+                mainHandler.post { pageReady = true }
+            }
+
             @JavascriptInterface
             fun onVrmStatus(json: String) {
                 onVrmStatusJson(json)
@@ -60,7 +88,28 @@ fun YunaVrmWebView(
         }
     }
 
-    // Forward smooth gaze target into the VRM scene
+    // Pause / resume WebGL rendering loop with lifecycle to save battery when hidden
+    DisposableEffect(lifecycleOwner, webViewRef) {
+        val observer = LifecycleEventObserver { _, event ->
+            val wv = webViewRef ?: return@LifecycleEventObserver
+            when (event) {
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    wv.evaluateJavascript("window.YunaStage && window.YunaStage.pause();", null)
+                    wv.onPause()
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    wv.onResume()
+                    wv.evaluateJavascript("window.YunaStage && window.YunaStage.resume();", null)
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     LaunchedEffect(lookTargetX, lookTargetY, pageReady, webViewRef) {
         val wv = webViewRef ?: return@LaunchedEffect
         if (!pageReady) return@LaunchedEffect
@@ -69,7 +118,20 @@ fun YunaVrmWebView(
         wv.evaluateJavascript("window.YunaStage && window.YunaStage.setLookTarget($nx, $ny);", null)
     }
 
-    // Forward live voice volume for 'aa' mouth lip-sync
+    LaunchedEffect(moodName, pageReady, webViewRef) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        if (!pageReady) return@LaunchedEffect
+        val arg = JSONObject.quote(moodName.lowercase())
+        wv.evaluateJavascript("window.YunaStage && window.YunaStage.setMood($arg);", null)
+    }
+
+    LaunchedEffect(bottomInsetFraction, pageReady, webViewRef) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        if (!pageReady) return@LaunchedEffect
+        val frac = bottomInsetFraction.coerceIn(0f, 0.55f)
+        wv.evaluateJavascript("window.YunaStage && window.YunaStage.setBottomInsetFraction($frac);", null)
+    }
+
     LaunchedEffect(voiceVolume, pageReady, webViewRef) {
         val wv = webViewRef ?: return@LaunchedEffect
         if (!pageReady) return@LaunchedEffect
@@ -77,7 +139,6 @@ fun YunaVrmWebView(
         wv.evaluateJavascript("window.YunaStage && window.YunaStage.setVoiceVolume($vol);", null)
     }
 
-    // Dispatch one-shot commands (play motion, load .vrm, load .vrma/.fbx)
     LaunchedEffect(pendingCommand, pageReady, webViewRef) {
         val cmd = pendingCommand ?: return@LaunchedEffect
         val wv = webViewRef ?: return@LaunchedEffect
@@ -87,6 +148,10 @@ fun YunaVrmWebView(
             is VrmBridgeCommand.PlayMotion -> {
                 val idArg = JSONObject.quote(cmd.motionId)
                 wv.evaluateJavascript("window.YunaStage && window.YunaStage.playMotion($idArg);", null)
+                onCommandDispatched(cmd.seq)
+            }
+            is VrmBridgeCommand.ReloadSavedVrm -> {
+                wv.evaluateJavascript("window.YunaStage && window.YunaStage.loadSavedVrm();", null)
                 onCommandDispatched(cmd.seq)
             }
             is VrmBridgeCommand.LoadVrm -> {
@@ -114,6 +179,7 @@ fun YunaVrmWebView(
     DisposableEffect(Unit) {
         onDispose {
             webViewRef?.apply {
+                evaluateJavascript("window.YunaStage && window.YunaStage.pause();", null)
                 removeJavascriptInterface(JS_BRIDGE_NAME)
                 stopLoading()
                 destroy()
@@ -147,8 +213,12 @@ fun YunaVrmWebView(
                     ): WebResourceResponse? = assetLoader.shouldInterceptRequest(request.url)
 
                     override fun onPageFinished(view: WebView, url: String) {
-                        pageReady = true
-                        view.evaluateJavascript("window.YunaStage && window.YunaStage.getStatus();", null)
+                        view.evaluateJavascript("Boolean(window.YunaStage)") { raw ->
+                            if (raw == "true") {
+                                pageReady = true
+                                view.evaluateJavascript("window.YunaStage && window.YunaStage.getStatus();", null)
+                            }
+                        }
                     }
                 }
                 webViewRef = this

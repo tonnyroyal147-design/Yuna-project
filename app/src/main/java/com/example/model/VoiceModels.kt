@@ -57,12 +57,24 @@ data class ElevenLabsStyleParams(
 object VoiceStyleHelper {
     val STYLE_SUGGESTIONS = listOf("soft", "cheerful", "calm", "gentle", "excited", "warm")
 
-    fun buildGeminiStyleInstruction(stylePrompt: String, text: String): String {
+    fun buildGeminiStyleInstruction(
+        stylePrompt: String,
+        text: String,
+        speed: Float = 1.0f
+    ): String {
         val cleanStyle = stylePrompt.trim().take(120)
-        return if (cleanStyle.isBlank()) {
+        val speedHint = when {
+            speed < 0.88f -> "slowly and clearly"
+            speed < 0.95f -> "at a relaxed pace"
+            speed > 1.25f -> "briskly"
+            speed > 1.12f -> "at a slightly quicker pace"
+            else -> ""
+        }
+        val combined = listOf(cleanStyle, speedHint).filter { it.isNotBlank() }.joinToString(", ")
+        return if (combined.isBlank()) {
             text
         } else {
-            "Read the following line aloud in a $cleanStyle tone. Say only the words after the colon: $text"
+            "Read the following line aloud in a $combined tone. Say only the words after the colon: $text"
         }
     }
 

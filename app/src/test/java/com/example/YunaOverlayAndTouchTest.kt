@@ -225,4 +225,36 @@ class YunaOverlayAndTouchTest {
         composeRule.onNodeWithTag("floating_size_slider").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("floating_opacity_slider").performScrollTo().assertIsDisplayed()
     }
+
+    @Test
+    fun floatingOverlay_usesBallOnlyDuringScreenShareAndPreservesCompanionOtherwise() {
+        assertTrue(
+            com.example.service.FloatingYunaStateHolder.shouldUseBallOnly(
+                extraBallOnly = true,
+                isSharingScreen = false,
+                isWatchWithMeActive = false
+            )
+        )
+        assertTrue(
+            com.example.service.FloatingYunaStateHolder.shouldUseBallOnly(
+                extraBallOnly = false,
+                isSharingScreen = true,
+                isWatchWithMeActive = false
+            )
+        )
+        assertFalse(
+            com.example.service.FloatingYunaStateHolder.shouldUseBallOnly(
+                extraBallOnly = false,
+                isSharingScreen = false,
+                isWatchWithMeActive = false
+            )
+        )
+        assertFalse(
+            com.example.service.FloatingYunaStateHolder.shouldUseBallOnly(
+                extraBallOnly = false,
+                isSharingScreen = true,
+                isWatchWithMeActive = true
+            )
+        )
+    }
 }

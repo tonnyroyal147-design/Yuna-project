@@ -52,7 +52,8 @@ object OnlineTtsSynthesizer {
     suspend fun synthesizeGemini(
         text: String,
         voiceName: String,
-        stylePrompt: String
+        stylePrompt: String,
+        speed: Float = 1.0f
     ): Result<OnlineAudioResult> = withContext(Dispatchers.IO) {
         runCatching {
             val safeVoice = voiceName.trim().ifBlank { "Kore" }
@@ -66,7 +67,7 @@ object OnlineTtsSynthesizer {
                     )
                 }
             )
-            val prompt = VoiceStyleHelper.buildGeminiStyleInstruction(stylePrompt, text)
+            val prompt = VoiceStyleHelper.buildGeminiStyleInstruction(stylePrompt, text, speed)
             val response = withTimeout(REQUEST_TIMEOUT_MS) {
                 model.generateContent(prompt)
             }

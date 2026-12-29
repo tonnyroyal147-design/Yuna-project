@@ -318,7 +318,8 @@ class YunaTtsRouter(
                 val res = OnlineTtsSynthesizer.synthesizeGemini(
                     text = cleanText,
                     voiceName = profile.geminiVoiceName,
-                    stylePrompt = settings.stylePrompt
+                    stylePrompt = settings.stylePrompt,
+                    speed = settings.speed
                 )
                 val audio = res.getOrNull()
                 if (audio == null) {

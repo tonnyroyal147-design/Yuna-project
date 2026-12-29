@@ -8,12 +8,18 @@ import {
 } from '@pixiv/three-vrm-animation';
 
 const MOTION_NAMES = ['idle', 'walk', 'wave', 'happy', 'thinking'];
-const CROSSFADE_SECONDS = 0.3;
+const CROSSFADE_SECONDS = 0.28;
 const ANIM_BASE_URL = './public/animations/';
-const MODEL_URL = './public/yuna.vrm';
+const BUNDLED_MODEL_URL = './public/yuna.vrm';
+const SAVED_MODEL_URL = 'https://appassets.androidplatform.net/yuna-model/active_yuna.vrm';
 
-// Standard Mixamo rig bone name -> VRM humanoid bone name mapping
-const MIXAMO_TO_VRM = {
+// Performance caps (30 FPS max, max texture size 1024px)
+const TARGET_FPS = 30;
+const FRAME_INTERVAL_MS = 1000 / TARGET_FPS;
+const MAX_TEXTURE_DIM = 1024;
+
+// Official three-vrm mixamoVRMRigMap
+const mixamoVRMRigMap = {
   mixamorigHips: 'hips',
   mixamorigSpine: 'spine',
   mixamorigSpine1: 'chest',
@@ -24,18 +30,6 @@ const MIXAMO_TO_VRM = {
   mixamorigLeftArm: 'leftUpperArm',
   mixamorigLeftForeArm: 'leftLowerArm',
   mixamorigLeftHand: 'leftHand',
-  mixamorigRightShoulder: 'rightShoulder',
-  mixamorigRightArm: 'rightUpperArm',
-  mixamorigRightForeArm: 'rightLowerArm',
-  mixamorigRightHand: 'rightHand',
-  mixamorigLeftUpLeg: 'leftUpperLeg',
-  mixamorigLeftLeg: 'leftLowerLeg',
-  mixamorigLeftFoot: 'leftFoot',
-  mixamorigLeftToeBase: 'leftToes',
-  mixamorigRightUpLeg: 'rightUpperLeg',
-  mixamorigRightLeg: 'rightLowerLeg',
-  mixamorigRightFoot: 'rightFoot',
-  mixamorigRightToeBase: 'rightToes',
   mixamorigLeftHandThumb1: 'leftThumbMetacarpal',
   mixamorigLeftHandThumb2: 'leftThumbProximal',
   mixamorigLeftHandThumb3: 'leftThumbDistal',
@@ -51,6 +45,10 @@ const MIXAMO_TO_VRM = {
   mixamorigLeftHandPinky1: 'leftLittleProximal',
   mixamorigLeftHandPinky2: 'leftLittleIntermediate',
   mixamorigLeftHandPinky3: 'leftLittleDistal',
+  mixamorigRightShoulder: 'rightShoulder',
+  mixamorigRightArm: 'rightUpperArm',
+  mixamorigRightForeArm: 'rightLowerArm',
+  mixamorigRightHand: 'rightHand',
   mixamorigRightHandThumb1: 'rightThumbMetacarpal',
   mixamorigRightHandThumb2: 'rightThumbProximal',
   mixamorigRightHandThumb3: 'rightThumbDistal',
@@ -66,25 +64,36 @@ const MIXAMO_TO_VRM = {
   mixamorigRightHandPinky1: 'rightLittleProximal',
   mixamorigRightHandPinky2: 'rightLittleIntermediate',
   mixamorigRightHandPinky3: 'rightLittleDistal',
+  mixamorigLeftUpLeg: 'leftUpperLeg',
+  mixamorigLeftLeg: 'leftLowerLeg',
+  mixamorigLeftFoot: 'leftFoot',
+  mixamorigLeftToeBase: 'leftToes',
+  mixamorigRightUpLeg: 'rightUpperLeg',
+  mixamorigRightLeg: 'rightLowerLeg',
+  mixamorigRightFoot: 'rightFoot',
+  mixamorigRightToeBase: 'rightToes',
 };
 
 const canvas = document.getElementById('stage');
-const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+const renderer = new THREE.WebGLRenderer({
+  canvas,
+  alpha: true,
+  antialias: true,
+  powerPreference: 'low-power',
+});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.setSize(window.innerWidth, window.innerHeight);
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(30, window.innerWidth / window.innerHeight, 0.1, 20);
-camera.position.set(0, 1.18, 3.1);
-camera.lookAt(0, 0.96, 0);
+const camera = new THREE.PerspectiveCamera(28, window.innerWidth / Math.max(window.innerHeight, 1), 0.1, 30);
 
-const hemiLight = new THREE.HemisphereLight(0xf3ebff, 0x3b2d59, 1.25);
+const hemiLight = new THREE.HemisphereLight(0xf6eeff, 0x3b2d59, 1.3);
 scene.add(hemiLight);
-const keyLight = new THREE.DirectionalLight(0xffffff, 1.6);
-keyLight.position.set(1.8, 3.2, 2.4);
+const keyLight = new THREE.DirectionalLight(0xffffff, 1.55);
+keyLight.position.set(1.8, 3.2, 2.6);
 scene.add(keyLight);
-const rimLight = new THREE.DirectionalLight(0x9ef5dc, 0.95);
+const rimLight = new THREE.DirectionalLight(0x9ef5dc, 0.9);
 rimLight.position.set(-2.0, 2.0, -1.8);
 scene.add(rimLight);
 
@@ -98,33 +107,43 @@ let mixer = null;
 let activeAction = null;
 let activeMotion = 'idle';
 let modelLoaded = false;
+let currentModelName = '';
 
+// Framing & user orbit/zoom controls
+let modelBounds = new THREE.Box3();
+let baseCameraDistance = 3.2;
+let baseLookAtY = 0.85;
+let bottomInsetFraction = 0.0; // fraction reserved at bottom for chat panel
+let userYaw = 0;
+let targetUserYaw = 0;
+let userZoom = 1.0;
+let targetUserZoom = 1.0;
+
+// Render loop throttling & pause state
+let isPaused = false;
+let rafId = null;
+let lastFrameMs = 0;
+let elapsedSec = 0;
+
+// Mood & expression state
+let currentMood = 'idle';
+let mouthVolume = 0;
+let mouthSmooth = 0;
+const lookTarget = new THREE.Vector2(0, 0);
+const lookCurrent = new THREE.Vector2(0, 0);
 const lookAtTarget = new THREE.Object3D();
-lookAtTarget.position.set(0, 1.25, 1.8);
+lookAtTarget.position.set(0, 1.25, 2.0);
 scene.add(lookAtTarget);
 
+// Natural blink state (2–6 seconds)
+let nextBlinkAt = performance.now() + randMs(2000, 6000);
+let blinkTimer = -1;
+
+// Loaded clips registry
 const actions = {};
 const vrmaAssets = {};
 const missingFiles = new Set(MOTION_NAMES.map((m) => `${m}.vrma`));
 const loadedFiles = {};
-
-// Natural blink state (random every 2–6 seconds)
-let nextBlinkAt = performance.now() + randMs(2000, 6000);
-let blinkTimer = -1;
-
-// Smooth cursor/touch head & eye tracking with clamped angles
-const lookTarget = new THREE.Vector2(0, 0);
-const lookCurrent = new THREE.Vector2(0, 0);
-let mouthVolume = 0;
-let mouthSmooth = 0;
-let elapsedSec = 0;
-
-// Walk travel state (only used when real walk.vrma or uploaded Mixamo walk FBX is loaded)
-let walkTargetX = 0;
-let walkCurrentSpeed = 0;
-let walkActive = false;
-let yawCurrent = 0;
-const WALK_MAX_SPEED = 0.85; // calibrated to standard walk cycle stride
 
 function randMs(min, max) {
   return min + Math.random() * (max - min);
@@ -133,6 +152,7 @@ function randMs(min, max) {
 function reportStatus(extraMessage = '') {
   const payload = {
     modelLoaded,
+    modelName: currentModelName,
     activeMotion,
     loadedMotions: Object.keys(actions),
     missingFiles: Array.from(missingFiles),
@@ -144,18 +164,121 @@ function reportStatus(extraMessage = '') {
   }
 }
 
+/**
+ * Downscales oversized embedded textures in-place to save GPU RAM & battery on phones.
+ */
+function shrinkLargeTextures(root, maxDim = MAX_TEXTURE_DIM) {
+  const seen = new Set();
+  root.traverse((obj) => {
+    const mat = obj.material;
+    if (!mat) return;
+    const materials = Array.isArray(mat) ? mat : [mat];
+    for (const m of materials) {
+      for (const value of Object.values(m)) {
+        if (!value || !value.isTexture || seen.has(value.uuid)) continue;
+        seen.add(value.uuid);
+        const img = value.image;
+        if (!img) continue;
+        const w = img.width || img.naturalWidth || 0;
+        const h = img.height || img.naturalHeight || 0;
+        if (w <= maxDim && h <= maxDim) continue;
+        try {
+          const scale = maxDim / Math.max(w, h);
+          const tw = Math.max(1, Math.round(w * scale));
+          const th = Math.max(1, Math.round(h * scale));
+          const off = document.createElement('canvas');
+          off.width = tw;
+          off.height = th;
+          const ctx = off.getContext('2d');
+          if (ctx) {
+            ctx.drawImage(img, 0, 0, tw, th);
+            value.image = off;
+            value.needsUpdate = true;
+          }
+        } catch (_) {
+          // Ignore non-drawable image sources safely
+        }
+      }
+    }
+  });
+}
+
+/**
+ * Relaxed natural standing pose with arms down when no idle.vrma/fbx is loaded.
+ */
 function applyCalmStandingPose(vrm) {
-  // Neutral relaxed arm posture close to sides when idle.vrma is missing.
-  // No procedural walking or swinging rotations are invented.
   const leftUpper = vrm.humanoid?.getNormalizedBoneNode('leftUpperArm');
   const rightUpper = vrm.humanoid?.getNormalizedBoneNode('rightUpperArm');
   const leftLower = vrm.humanoid?.getNormalizedBoneNode('leftLowerArm');
   const rightLower = vrm.humanoid?.getNormalizedBoneNode('rightLowerArm');
-  if (leftUpper) leftUpper.rotation.set(0, 0, -1.28);
-  if (rightUpper) rightUpper.rotation.set(0, 0, 1.28);
-  if (leftLower) leftLower.rotation.set(0, 0, -0.10);
-  if (rightLower) rightLower.rotation.set(0, 0, 0.10);
+  const leftShoulder = vrm.humanoid?.getNormalizedBoneNode('leftShoulder');
+  const rightShoulder = vrm.humanoid?.getNormalizedBoneNode('rightShoulder');
+  if (leftShoulder) leftShoulder.rotation.set(0, 0, -0.05);
+  if (rightShoulder) rightShoulder.rotation.set(0, 0, 0.05);
+  if (leftUpper) leftUpper.rotation.set(0.06, 0, -1.32);
+  if (rightUpper) rightUpper.rotation.set(0.06, 0, 1.32);
+  if (leftLower) leftLower.rotation.set(0, 0.08, -0.14);
+  if (rightLower) rightLower.rotation.set(0, -0.08, 0.14);
   vrm.update(0);
+}
+
+/**
+ * Auto-frames the entire VRM body from its bounding box, centered horizontally and
+ * lifted cleanly above any bottom chat panel overlap on any screen size.
+ */
+function autoFrameVrm(resetUserView = false) {
+  if (!currentVrm) return;
+  if (resetUserView) {
+    targetUserYaw = 0;
+    userYaw = 0;
+    targetUserZoom = 1.0;
+    userZoom = 1.0;
+  }
+  currentVrm.scene.updateMatrixWorld(true);
+  modelBounds = new THREE.Box3().setFromObject(currentVrm.scene);
+  if (modelBounds.isEmpty()) return;
+
+  const size = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  modelBounds.getSize(size);
+  modelBounds.getCenter(center);
+
+  // Align feet to Y=0 and center X/Z so rotation orbits cleanly in place.
+  const offsetX = center.x;
+  const offsetY = modelBounds.min.y;
+  const offsetZ = center.z;
+  currentVrm.scene.position.set(
+    currentVrm.scene.position.x - offsetX,
+    currentVrm.scene.position.y - offsetY,
+    currentVrm.scene.position.z - offsetZ
+  );
+  currentVrm.scene.updateMatrixWorld(true);
+  modelBounds.setFromObject(currentVrm.scene);
+  modelBounds.getSize(size);
+  modelBounds.getCenter(center);
+
+  const w = Math.max(window.innerWidth, 1);
+  const h = Math.max(window.innerHeight, 1);
+  const aspect = w / h;
+  camera.aspect = aspect;
+  camera.updateProjectionMatrix();
+
+  const usableHeightFrac = THREE.MathUtils.clamp(1.0 - bottomInsetFraction, 0.42, 1.0);
+  const vFov = THREE.MathUtils.degToRad(camera.fov);
+  const tanHalfV = Math.tan(vFov / 2);
+  const fitHeight = (size.y * 1.14) / (2 * tanHalfV * usableHeightFrac);
+  const fitWidth = (size.x * 1.35) / (2 * tanHalfV * aspect);
+  baseCameraDistance = THREE.MathUtils.clamp(Math.max(fitHeight, fitWidth), 1.4, 8.5);
+  // Shift camera target slightly downward so her full body floats cleanly above the chat panel
+  const worldShiftDown = size.y * (1.0 - usableHeightFrac) * 0.52;
+  baseLookAtY = center.y - worldShiftDown;
+  applyCameraTransform();
+}
+
+function applyCameraTransform() {
+  const dist = THREE.MathUtils.clamp(baseCameraDistance / userZoom, 0.9, 11.0);
+  camera.position.set(0, baseLookAtY + 0.08, dist);
+  camera.lookAt(0, baseLookAtY, 0);
 }
 
 function registerClip(motionName, clip, sourceLabel) {
@@ -180,10 +303,7 @@ function crossfadeTo(motionName) {
   activeMotion = motionName;
   const next = actions[motionName];
 
-  // If the requested motion file is missing, keep calm standing pose and NEVER invent a walk.
   if (!next) {
-    walkActive = false;
-    walkCurrentSpeed = 0;
     if (activeAction) {
       activeAction.fadeOut(CROSSFADE_SECONDS);
       activeAction = null;
@@ -191,7 +311,7 @@ function crossfadeTo(motionName) {
     if (currentVrm) {
       applyCalmStandingPose(currentVrm);
     }
-    reportStatus(`Missing ${motionName}.vrma — holding calm standing pose.`);
+    reportStatus(`Ready (${motionName} clip not loaded — holding calm pose).`);
     return;
   }
 
@@ -212,37 +332,67 @@ function crossfadeTo(motionName) {
     next.fadeIn(CROSSFADE_SECONDS).play();
   }
   activeAction = next;
-
-  if (motionName === 'walk') {
-    walkTargetX = walkTargetX >= 0 ? -0.75 : 0.75;
-    walkActive = true;
-  } else {
-    walkActive = false;
-  }
-
   reportStatus(`Playing ${motionName}`);
 }
 
-async function tryLoadBundledVrm() {
-  try {
-    const res = await fetch(MODEL_URL, { method: 'GET' });
-    if (!res.ok) {
-      modelLoaded = false;
-      reportStatus('Missing yuna.vrm — upload a VRM model in the Test Panel.');
-      return;
+let vrmLoadSeq = 0;
+let initialLoadPromise = null;
+
+/**
+ * Loads the persisted user .vrm from internal app storage first, falling back to bundled yuna.vrm.
+ */
+async function tryLoadInitialVrm(forceReload = false) {
+  if (!forceReload && initialLoadPromise) {
+    return initialLoadPromise;
+  }
+  const run = (async () => {
+    try {
+      const url = forceReload ? `${SAVED_MODEL_URL}?t=${Date.now()}` : SAVED_MODEL_URL;
+      const savedRes = await fetch(url, { method: 'GET', cache: 'no-store' });
+      if (savedRes.ok) {
+        const buffer = await savedRes.arrayBuffer();
+        if (buffer.byteLength > 0) {
+          await loadVrmFromArrayBuffer(buffer, 'active_yuna.vrm');
+          return;
+        }
+      }
+    } catch (_) {
+      // No saved model yet — try bundled fallback
     }
-    const buffer = await res.arrayBuffer();
-    await loadVrmFromArrayBuffer(buffer, 'yuna.vrm');
-  } catch (_) {
+
+    try {
+      const res = await fetch(BUNDLED_MODEL_URL, { method: 'GET' });
+      if (res.ok) {
+        const buffer = await res.arrayBuffer();
+        await loadVrmFromArrayBuffer(buffer, 'yuna.vrm');
+        return;
+      }
+    } catch (_) {
+      // No bundled model either
+    }
+
     modelLoaded = false;
-    reportStatus('Missing yuna.vrm — upload a VRM model in the Test Panel.');
+    reportStatus('No .vrm loaded yet — upload a .vrm model to make it your main Yuna.');
+  })();
+
+  if (!forceReload) {
+    initialLoadPromise = run;
+    try {
+      await run;
+    } finally {
+      if (initialLoadPromise === run) initialLoadPromise = null;
+    }
+  } else {
+    await run;
   }
 }
 
 async function loadVrmFromArrayBuffer(arrayBuffer, fileName) {
+  const mySeq = ++vrmLoadSeq;
   const blobUrl = URL.createObjectURL(new Blob([arrayBuffer]));
   try {
     const gltf = await gltfLoader.loadAsync(blobUrl);
+    if (mySeq !== vrmLoadSeq) return;
     const vrm = gltf.userData.vrm;
     if (!vrm) {
       throw new Error('Selected file is not a valid VRM model.');
@@ -265,16 +415,23 @@ async function loadVrmFromArrayBuffer(arrayBuffer, fileName) {
       obj.frustumCulled = false;
     });
 
-    // Face the camera cleanly and connect lookAt target for eye tracking
+    // 1. Always rotate VRM 0.x models so she faces the user cleanly.
     if (typeof VRMUtils.rotateVRM0 === 'function') {
       VRMUtils.rotateVRM0(vrm);
     }
+
+    // 8. Shrink oversized textures for mobile GPU & battery efficiency.
+    shrinkLargeTextures(vrm.scene, MAX_TEXTURE_DIM);
+
     if (vrm.lookAt) {
       vrm.lookAt.target = lookAtTarget;
     }
+
     scene.add(vrm.scene);
     currentVrm = vrm;
+    currentModelName = fileName;
     modelLoaded = true;
+
     mixer = new THREE.AnimationMixer(vrm.scene);
     mixer.addEventListener('finished', () => {
       if (activeMotion !== 'idle' && activeMotion !== 'walk' && actions.idle) {
@@ -284,11 +441,11 @@ async function loadVrmFromArrayBuffer(arrayBuffer, fileName) {
 
     Object.keys(actions).forEach((k) => delete actions[k]);
     activeAction = null;
-    applyCalmStandingPose(vrm);
 
-    // Load any bundled .vrma files from /public/animations/
+    applyCalmStandingPose(vrm);
+    autoFrameVrm(true);
+
     await loadAllBundledAnimations();
-    // Apply any previously uploaded .vrma assets
     Object.entries(vrmaAssets).forEach(([motion, vrma]) => {
       const clip = createVRMAnimationClip(vrma, vrm);
       registerClip(motion, clip, loadedFiles[motion] || `${motion}.vrma`);
@@ -297,7 +454,7 @@ async function loadVrmFromArrayBuffer(arrayBuffer, fileName) {
     if (actions.idle) {
       crossfadeTo('idle');
     } else {
-      reportStatus(`Loaded ${fileName}. Missing animation files shown below.`);
+      reportStatus(`Loaded ${fileName} (relaxed standing pose active).`);
     }
   } catch (err) {
     reportStatus(`Could not load ${fileName}: ${err?.message || err}`);
@@ -351,73 +508,91 @@ function loadGltfFromBuffer(arrayBuffer) {
   });
 }
 
-// Retargets a Mixamo FBX AnimationClip onto VRM humanoid normalized bones
-function retargetMixamoClip(fbxGroup, vrm) {
-  const sourceClip = THREE.AnimationClip.findByName(fbxGroup.animations, 'mixamo.com')
-    || fbxGroup.animations[0];
-  if (!sourceClip) throw new Error('No animation track found inside FBX.');
+/**
+ * 2 & 3. Official three-vrm loadMixamoAnimation retargeting with:
+ * - VRM 0.x quaternion & position axis correction
+ * - World-space hips height scaling
+ * - Hips X and Z locked to 0 so walking stays in place.
+ */
+function loadMixamoAnimationFromBuffer(arrayBuffer, vrm) {
+  const asset = fbxLoader.parse(arrayBuffer, '');
+  const clip = THREE.AnimationClip.findByName(asset.animations, 'mixamo.com')
+    || asset.animations[0];
+  if (!clip) throw new Error('No animation clip found inside Mixamo FBX.');
 
   const tracks = [];
   const restRotationInverse = new THREE.Quaternion();
   const parentRestWorldRotation = new THREE.Quaternion();
-  const quat = new THREE.Quaternion();
-  const vec = new THREE.Vector3();
+  const _quatA = new THREE.Quaternion();
+  const _vec3 = new THREE.Vector3();
 
-  // Compute hips scale ratio between Mixamo skeleton and VRM rig
-  const mixamoHips = fbxGroup.getObjectByName('mixamorigHips')
-    || fbxGroup.getObjectByName('mixamorig:Hips');
-  const vrmHips = vrm.humanoid?.getNormalizedBoneNode('hips');
-  const mixamoHipsHeight = mixamoHips ? Math.max(Math.abs(mixamoHips.position.y), 1) : 100;
-  const vrmHipsHeight = vrmHips ? Math.max(Math.abs(vrmHips.position.y), 0.2) : 1;
-  const hipsScale = vrmHipsHeight / mixamoHipsHeight;
+  // Official hips height ratio calculation
+  const motionHips = asset.getObjectByName('mixamorigHips')
+    || asset.getObjectByName('mixamorig:Hips');
+  const motionHipsHeight = motionHips ? Math.max(Math.abs(motionHips.position.y), 1e-4) : 100;
+  const vrmHipsNode = vrm.humanoid?.getNormalizedBoneNode('hips');
+  const vrmHipsY = vrmHipsNode ? vrmHipsNode.getWorldPosition(_vec3).y : 0.9;
+  const vrmRootY = vrm.scene.getWorldPosition(_vec3).y;
+  const vrmHipsHeight = Math.max(Math.abs(vrmHipsY - vrmRootY), 0.1);
+  const hipsPositionScale = vrmHipsHeight / motionHipsHeight;
 
-  sourceClip.tracks.forEach((track) => {
-    const dotIdx = track.name.indexOf('.');
-    if (dotIdx === -1) return;
-    const rawBone = track.name.slice(0, dotIdx);
-    const property = track.name.slice(dotIdx + 1);
-    const normalizedBone = rawBone.replace(/^mixamorig\d*:/, 'mixamorig');
-    const vrmBoneName = MIXAMO_TO_VRM[normalizedBone];
-    if (!vrmBoneName) return;
+  const isVrm0 = vrm.meta?.metaVersion === '0';
 
-    const vrmNode = vrm.humanoid?.getNormalizedBoneNode(vrmBoneName);
-    const mixamoNode = fbxGroup.getObjectByName(rawBone);
-    if (!vrmNode || !mixamoNode) return;
+  clip.tracks.forEach((track) => {
+    const trackSplitted = track.name.split('.');
+    const mixamoRigName = trackSplitted[0];
+    const normalizedRigName = mixamoRigName.replace(/^mixamorig\d*:/, 'mixamorig');
+    const vrmBoneName = mixamoVRMRigMap[normalizedRigName];
+    const vrmNodeName = vrm.humanoid?.getNormalizedBoneNode(vrmBoneName)?.name;
+    const mixamoRigNode = asset.getObjectByName(mixamoRigName);
 
-    if (track instanceof THREE.QuaternionKeyframeTrack && property === 'quaternion') {
-      mixamoNode.getWorldQuaternion(restRotationInverse).invert();
-      if (mixamoNode.parent) {
-        mixamoNode.parent.getWorldQuaternion(parentRestWorldRotation);
+    if (vrmNodeName != null && mixamoRigNode != null) {
+      const propertyName = trackSplitted[1];
+
+      mixamoRigNode.getWorldQuaternion(restRotationInverse).invert();
+      if (mixamoRigNode.parent) {
+        mixamoRigNode.parent.getWorldQuaternion(parentRestWorldRotation);
       } else {
         parentRestWorldRotation.identity();
       }
 
-      const values = new Float32Array(track.values.length);
-      for (let i = 0; i < track.values.length; i += 4) {
-        quat.fromArray(track.values, i);
-        quat.premultiply(parentRestWorldRotation).multiply(restRotationInverse);
-        if (vrm.meta?.metaVersion === '0') {
-          quat.x = -quat.x;
-          quat.z = -quat.z;
+      if (track instanceof THREE.QuaternionKeyframeTrack && propertyName === 'quaternion') {
+        const values = track.values.slice();
+        for (let i = 0; i < values.length; i += 4) {
+          const flatQuaternion = values.slice(i, i + 4);
+          _quatA.fromArray(flatQuaternion);
+          _quatA.premultiply(parentRestWorldRotation).multiply(restRotationInverse);
+          _quatA.toArray(flatQuaternion);
+          flatQuaternion.forEach((v, index) => {
+            values[index + i] = v;
+          });
         }
-        quat.toArray(values, i);
+        tracks.push(
+          new THREE.QuaternionKeyframeTrack(
+            `${vrmNodeName}.${propertyName}`,
+            track.times,
+            values.map((v, i) => (isVrm0 && i % 2 === 0 ? -v : v))
+          )
+        );
+      } else if (
+        track instanceof THREE.VectorKeyframeTrack &&
+        propertyName === 'position' &&
+        vrmBoneName === 'hips'
+      ) {
+        const scaled = track.values.map((v, i) => {
+          const axis = i % 3;
+          // 3. Lock hips X (0) and Z (2) so walking/motions stay in place.
+          if (axis === 0 || axis === 2) return 0;
+          return v * hipsPositionScale;
+        });
+        tracks.push(
+          new THREE.VectorKeyframeTrack(`${vrmNodeName}.${propertyName}`, track.times, scaled)
+        );
       }
-      tracks.push(new THREE.QuaternionKeyframeTrack(`${vrmNode.name}.quaternion`, track.times, values));
-    } else if (track instanceof THREE.VectorKeyframeTrack && property === 'position' && vrmBoneName === 'hips') {
-      const values = new Float32Array(track.values.length);
-      for (let i = 0; i < track.values.length; i += 3) {
-        vec.fromArray(track.values, i).multiplyScalar(hipsScale);
-        if (vrm.meta?.metaVersion === '0') {
-          vec.x = -vec.x;
-          vec.z = -vec.z;
-        }
-        vec.toArray(values, i);
-      }
-      tracks.push(new THREE.VectorKeyframeTrack(`${vrmNode.name}.position`, track.times, values));
     }
   });
 
-  return new THREE.AnimationClip(sourceClip.name, sourceClip.duration, tracks);
+  return new THREE.AnimationClip('vrmAnimation', clip.duration, tracks);
 }
 
 function base64ToArrayBuffer(base64) {
@@ -430,11 +605,48 @@ function base64ToArrayBuffer(base64) {
   return bytes.buffer;
 }
 
+function applyMoodExpressions(vrm, delta) {
+  const em = vrm.expressionManager;
+  if (!em) return;
+  const targets = {
+    happy: 0,
+    angry: 0,
+    sad: 0,
+    relaxed: 0,
+    surprised: 0,
+  };
+  switch (currentMood) {
+    case 'happy':
+    case 'cheering':
+      targets.happy = 0.85;
+      break;
+    case 'thinking':
+      targets.relaxed = 0.45;
+      break;
+    case 'surprised':
+      targets.surprised = 0.8;
+      break;
+    case 'sleepy':
+      targets.relaxed = 0.9;
+      break;
+    default:
+      break;
+  }
+  const lerpK = 1 - Math.exp(-8 * delta);
+  for (const [name, targetVal] of Object.entries(targets)) {
+    const prev = em.getValue(name) || 0;
+    em.setValue(name, THREE.MathUtils.lerp(prev, targetVal, lerpK));
+  }
+}
+
 // Public bridge invoked from Android Jetpack Compose
 window.YunaStage = {
   playMotion(name) {
     if (!MOTION_NAMES.includes(name)) return;
     crossfadeTo(name);
+  },
+  setMood(moodName) {
+    currentMood = (moodName || 'idle').toLowerCase();
   },
   setLookTarget(nx, ny) {
     lookTarget.set(
@@ -444,6 +656,22 @@ window.YunaStage = {
   },
   setVoiceVolume(level) {
     mouthVolume = THREE.MathUtils.clamp(level, 0, 1);
+  },
+  setBottomInsetFraction(frac) {
+    const clamped = THREE.MathUtils.clamp(frac || 0, 0, 0.55);
+    if (Math.abs(clamped - bottomInsetFraction) > 0.005) {
+      bottomInsetFraction = clamped;
+      autoFrameVrm(false);
+    }
+  },
+  resetView() {
+    autoFrameVrm(true);
+  },
+  loadSavedVrm() {
+    if (initialLoadPromise) {
+      return initialLoadPromise;
+    }
+    return tryLoadInitialVrm(true);
   },
   loadVrmBase64(fileName, base64) {
     loadVrmFromArrayBuffer(base64ToArrayBuffer(base64), fileName);
@@ -457,8 +685,7 @@ window.YunaStage = {
       const buffer = base64ToArrayBuffer(base64);
       const lower = fileName.toLowerCase();
       if (lower.endsWith('.fbx')) {
-        const group = fbxLoader.parse(buffer, '');
-        const clip = retargetMixamoClip(group, currentVrm);
+        const clip = loadMixamoAnimationFromBuffer(buffer, currentVrm);
         registerClip(motionName, clip, fileName);
       } else {
         const gltf = await loadGltfFromBuffer(buffer);
@@ -473,97 +700,190 @@ window.YunaStage = {
       reportStatus(`Failed to load ${fileName}: ${err?.message || err}`);
     }
   },
+  pause() {
+    isPaused = true;
+    if (rafId != null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+  },
+  resume() {
+    if (!isPaused) return;
+    isPaused = false;
+    lastFrameMs = performance.now();
+    scheduleNextFrame();
+  },
   getStatus() {
     reportStatus();
   },
 };
 
-// Pointer gaze tracking directly inside the WebView
-window.addEventListener('pointermove', (e) => {
-  const nx = (e.clientX / window.innerWidth) * 2 - 1;
-  const ny = -((e.clientY / window.innerHeight) * 2 - 1);
+// 5. Touch controls: one-finger drag rotates, pinch zooms, double-tap resets to front.
+const activePointers = new Map();
+let lastDragX = null;
+let lastPinchDist = null;
+let lastTapAtMs = 0;
+let pointerDownPos = null;
+let pointerMoved = false;
+
+function pointerDistance() {
+  const pts = Array.from(activePointers.values());
+  if (pts.length < 2) return 0;
+  return Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (activePointers.size === 1) {
+    lastDragX = e.clientX;
+    pointerDownPos = { x: e.clientX, y: e.clientY };
+    pointerMoved = false;
+    lastPinchDist = null;
+  } else if (activePointers.size === 2) {
+    lastDragX = null;
+    lastPinchDist = pointerDistance();
+    pointerMoved = true;
+  }
+  const nx = (e.clientX / Math.max(window.innerWidth, 1)) * 2 - 1;
+  const ny = -((e.clientY / Math.max(window.innerHeight, 1)) * 2 - 1);
   window.YunaStage.setLookTarget(nx, ny);
 });
 
-window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
+canvas.addEventListener('pointermove', (e) => {
+  if (activePointers.has(e.pointerId)) {
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  }
+  const nx = (e.clientX / Math.max(window.innerWidth, 1)) * 2 - 1;
+  const ny = -((e.clientY / Math.max(window.innerHeight, 1)) * 2 - 1);
+  window.YunaStage.setLookTarget(nx, ny);
+
+  if (activePointers.size === 1 && lastDragX != null) {
+    const dx = e.clientX - lastDragX;
+    lastDragX = e.clientX;
+    if (pointerDownPos && Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y) > 8) {
+      pointerMoved = true;
+    }
+    targetUserYaw += dx * 0.011;
+  } else if (activePointers.size >= 2) {
+    const dist = pointerDistance();
+    if (lastPinchDist != null && lastPinchDist > 10) {
+      const ratio = dist / lastPinchDist;
+      targetUserZoom = THREE.MathUtils.clamp(targetUserZoom * ratio, 0.65, 2.35);
+    }
+    lastPinchDist = dist;
+  }
 });
 
-const clock = new THREE.Clock();
+function handlePointerEnd(e) {
+  activePointers.delete(e.pointerId);
+  if (activePointers.size === 0) {
+    if (!pointerMoved) {
+      const now = performance.now();
+      if (now - lastTapAtMs < 320) {
+        autoFrameVrm(true);
+        lastTapAtMs = 0;
+      } else {
+        lastTapAtMs = now;
+      }
+    }
+    lastDragX = null;
+    lastPinchDist = null;
+    pointerDownPos = null;
+  } else if (activePointers.size === 1) {
+    const remaining = Array.from(activePointers.values())[0];
+    lastDragX = remaining.x;
+    lastPinchDist = null;
+  }
+}
 
-function animate() {
-  requestAnimationFrame(animate);
-  const delta = Math.min(clock.getDelta(), 0.05);
-  elapsedSec += delta;
-  const now = performance.now();
+canvas.addEventListener('pointerup', handlePointerEnd);
+canvas.addEventListener('pointercancel', handlePointerEnd);
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    window.YunaStage.pause();
+  } else {
+    window.YunaStage.resume();
+  }
+});
+
+window.addEventListener('resize', () => {
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  autoFrameVrm(false);
+});
+
+function scheduleNextFrame() {
+  if (isPaused || rafId != null) return;
+  rafId = requestAnimationFrame(animate);
+}
+
+function animate(nowMs) {
+  rafId = null;
+  if (isPaused) return;
+  scheduleNextFrame();
+
+  // 8. Cap frame rate to 30 FPS for battery & thermal efficiency
+  if (nowMs - lastFrameMs < FRAME_INTERVAL_MS) return;
+  const delta = Math.min((nowMs - lastFrameMs) / 1000, 0.08);
+  lastFrameMs = nowMs;
+  elapsedSec += Math.max(delta, 0);
 
   if (mixer) {
-    // 1. Always update mixer FIRST
     mixer.update(delta);
   }
 
   if (currentVrm) {
-    // Walk travel: turn smoothly toward direction, ease in/out, match speed to steps, face forward on stop
-    if (walkActive && actions.walk) {
-      const dx = walkTargetX - currentVrm.scene.position.x;
-      const dist = Math.abs(dx);
-      if (dist > 0.03) {
-        const dir = dx > 0 ? 1 : -1;
-        const desiredYaw = dir > 0 ? Math.PI * 0.42 : -Math.PI * 0.42;
-        yawCurrent = THREE.MathUtils.lerp(yawCurrent, desiredYaw, 1 - Math.exp(-5 * delta));
-        const targetSpeed = Math.min(WALK_MAX_SPEED, dist * 1.6);
-        walkCurrentSpeed = THREE.MathUtils.lerp(walkCurrentSpeed, targetSpeed, 1 - Math.exp(-6 * delta));
-        currentVrm.scene.position.x += dir * walkCurrentSpeed * delta;
-        actions.walk.setEffectiveTimeScale(THREE.MathUtils.clamp(walkCurrentSpeed / WALK_MAX_SPEED, 0.4, 1.15));
-      } else {
-        walkActive = false;
-        walkCurrentSpeed = THREE.MathUtils.lerp(walkCurrentSpeed, 0, 1 - Math.exp(-8 * delta));
-        if (actions.idle) crossfadeTo('idle');
-      }
-    } else {
-      walkCurrentSpeed = THREE.MathUtils.lerp(walkCurrentSpeed, 0, 1 - Math.exp(-8 * delta));
-      // Turn smoothly back to face the user when stopped
-      yawCurrent = THREE.MathUtils.lerp(yawCurrent, 0, 1 - Math.exp(-4.5 * delta));
+    // Keep hips X/Z firmly centered even on clips without explicit position tracks
+    const hipsNode = currentVrm.humanoid?.getNormalizedBoneNode('hips');
+    if (hipsNode && activeMotion === 'walk') {
+      hipsNode.position.x = 0;
+      hipsNode.position.z = 0;
     }
-    currentVrm.scene.rotation.y = yawCurrent;
 
-    // Soft breathing & subtle weight shift when holding calm standing pose (no arm/leg swing)
-    if (!activeAction && !walkActive) {
+    // Smooth one-finger rotation & pinch zoom
+    const viewLerp = 1 - Math.exp(-10 * delta);
+    userYaw = THREE.MathUtils.lerp(userYaw, targetUserYaw, viewLerp);
+    userZoom = THREE.MathUtils.lerp(userZoom, targetUserZoom, viewLerp);
+    currentVrm.scene.rotation.y = userYaw;
+    applyCameraTransform();
+
+    // 6. Subtle breathing & weight sway when no idle clip is playing
+    if (!activeAction) {
       const spine = currentVrm.humanoid?.getNormalizedBoneNode('spine');
       const chest = currentVrm.humanoid?.getNormalizedBoneNode('chest');
       const hips = currentVrm.humanoid?.getNormalizedBoneNode('hips');
-      if (spine) spine.rotation.x = Math.sin(elapsedSec * 1.8) * 0.018;
-      if (chest) chest.rotation.x = Math.sin(elapsedSec * 1.8 - 0.3) * 0.014;
-      if (hips) hips.rotation.z = Math.sin(elapsedSec * 0.85) * 0.012;
+      if (spine) spine.rotation.x = Math.sin(elapsedSec * 1.6) * 0.016;
+      if (chest) chest.rotation.x = Math.sin(elapsedSec * 1.6 - 0.3) * 0.012;
+      if (hips) hips.rotation.z = Math.sin(elapsedSec * 0.75) * 0.01;
     }
 
-    // Smooth limited head & eye tracking toward cursor/touch
+    // Smooth eye & head tracking toward finger/touch
     lookCurrent.x = THREE.MathUtils.lerp(lookCurrent.x, lookTarget.x, 1 - Math.exp(-6 * delta));
     lookCurrent.y = THREE.MathUtils.lerp(lookCurrent.y, lookTarget.y, 1 - Math.exp(-6 * delta));
     const head = currentVrm.humanoid?.getNormalizedBoneNode('head');
     if (head) {
-      const maxYaw = THREE.MathUtils.degToRad(26);
-      const maxPitch = THREE.MathUtils.degToRad(14);
+      const maxYaw = THREE.MathUtils.degToRad(24);
+      const maxPitch = THREE.MathUtils.degToRad(12);
       const gazeYaw = THREE.MathUtils.clamp(lookCurrent.x * maxYaw, -maxYaw, maxYaw);
       const gazePitch = THREE.MathUtils.clamp(-lookCurrent.y * maxPitch, -maxPitch, maxPitch);
-      head.rotation.y = THREE.MathUtils.clamp(head.rotation.y + gazeYaw * 0.65, -maxYaw, maxYaw);
-      head.rotation.x = THREE.MathUtils.clamp(head.rotation.x + gazePitch * 0.65, -maxPitch, maxPitch);
+      head.rotation.y = THREE.MathUtils.clamp(head.rotation.y + gazeYaw * 0.55, -maxYaw, maxYaw);
+      head.rotation.x = THREE.MathUtils.clamp(head.rotation.x + gazePitch * 0.55, -maxPitch, maxPitch);
     }
     lookAtTarget.position.set(
-      currentVrm.scene.position.x + lookCurrent.x * 0.65,
-      1.25 + lookCurrent.y * 0.35,
-      1.8
+      lookCurrent.x * 0.65,
+      baseLookAtY + 0.35 + lookCurrent.y * 0.35,
+      2.0
     );
 
-    // Random blinking every 2 to 6 seconds
-    if (now >= nextBlinkAt) {
+    // Random natural blinking every 2–6s
+    if (nowMs >= nextBlinkAt) {
       blinkTimer = 0;
-      nextBlinkAt = now + randMs(2000, 6000);
+      nextBlinkAt = nowMs + randMs(2000, 6000);
     }
     let blinkWeight = 0;
-    if (blinkTimer >= 0) {
+    if (currentMood === 'sleepy') {
+      blinkWeight = 0.85;
+    } else if (blinkTimer >= 0) {
       blinkTimer += delta;
       if (blinkTimer < 0.08) blinkWeight = blinkTimer / 0.08;
       else if (blinkTimer < 0.14) blinkWeight = 1;
@@ -572,16 +892,21 @@ function animate() {
     }
     currentVrm.expressionManager?.setValue('blink', blinkWeight);
 
-    // Voice-volume lip-sync
+    // App-driven mood expressions & voice lip-sync
+    applyMoodExpressions(currentVrm, delta);
     mouthSmooth = THREE.MathUtils.lerp(mouthSmooth, mouthVolume, 1 - Math.exp(-16 * delta));
     currentVrm.expressionManager?.setValue('aa', mouthSmooth);
 
-    // 2. Always call vrm.update(delta) AFTER mixer.update(delta) for hair & skirt springBone physics
+    // Always update VRM after mixer for hair/skirt springBone physics
     currentVrm.update(delta);
   }
 
   renderer.render(scene, camera);
 }
 
-tryLoadBundledVrm();
-animate();
+if (window.YunaAndroid && typeof window.YunaAndroid.onStageReady === 'function') {
+  window.YunaAndroid.onStageReady();
+}
+tryLoadInitialVrm(false);
+lastFrameMs = performance.now();
+scheduleNextFrame();

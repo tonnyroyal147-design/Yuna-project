@@ -79,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.VrmStageState
 import com.example.model.YunaAccessory
+import com.example.model.YunaAnimationSet
 import com.example.model.YunaCompanionPose
 import com.example.model.YunaExpression
 import com.example.model.YunaOutfit
@@ -216,7 +217,9 @@ fun YunaStage(
     pillowEnabled: Boolean = false,
     selectedAccessory: YunaAccessory = YunaAccessory.NONE,
     isIdleLeaning: Boolean = false,
-    isFocusBuddyActive: Boolean = false
+    isFocusBuddyActive: Boolean = false,
+    activeReaction: YunaAnimationSet? = null,
+    previewAnimationSet: YunaAnimationSet? = null
 ) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
@@ -435,12 +438,17 @@ fun YunaStage(
                     }
                 }
         ) {
-            if (vrmState.useVrmMode) {
+            if (vrmState.useVrmMode && !isHidden) {
                 // Full-stage Three.js + @pixiv/three-vrm + @pixiv/three-vrm-animation canvas
                 YunaVrmWebView(
                     lookTargetX = lookTargetX,
                     lookTargetY = lookTargetY,
                     voiceVolume = vrmState.voiceVolume,
+                    moodName = when {
+                        isSleeping -> "sleepy"
+                        else -> expression.name.lowercase()
+                    },
+                    bottomInsetFraction = if (compactAvatar) 0.04f else 0.02f,
                     pendingCommand = vrmState.pendingCommand,
                     onCommandDispatched = onCommandDispatched,
                     onVrmStatusJson = onVrmStatusJson,
@@ -642,7 +650,9 @@ fun YunaStage(
                         nightGlowEnabled = nightGlowEnabled,
                         pillowEnabled = pillowEnabled,
                         selectedAccessory = selectedAccessory,
-                        isIdleLeaning = isIdleLeaning
+                        isIdleLeaning = isIdleLeaning,
+                        activeReaction = activeReaction,
+                        previewAnimationSet = previewAnimationSet
                     )
                 }
             }

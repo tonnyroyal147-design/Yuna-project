@@ -1,5 +1,6 @@
 package com.example.service
 
+import com.example.model.YunaAnimationSet
 import com.example.model.YunaCompanionPose
 import com.example.model.YunaExpression
 import com.example.model.YunaOutfit
@@ -12,6 +13,8 @@ import kotlinx.coroutines.flow.update
 data class FloatingOverlaySnapshot(
     val isRunning: Boolean = false,
     val isHidden: Boolean = false,
+    val isBallOnly: Boolean = false,
+    val startedByShare: Boolean = false,
     val tempHiddenForCapture: Boolean = false,
     val isLookingAtScreen: Boolean = false,
     val calmModeEnabled: Boolean = false,
@@ -21,9 +24,13 @@ data class FloatingOverlaySnapshot(
     val opacity: Float = 1.0f,
     val posXFraction: Float = 0.78f,
     val posYFraction: Float = 0.72f,
+    val ballOnRightEdge: Boolean = true,
+    val ballPosYFraction: Float = 0.62f,
     val outfit: YunaOutfit = YunaOutfit.SIGNATURE,
     val autoWalkEnabled: Boolean = true,
-    val isSleeping: Boolean = false
+    val isSleeping: Boolean = false,
+    val isMusicDancing: Boolean = false,
+    val activeReaction: YunaAnimationSet? = null
 )
 
 data class TouchZoneReaction(
@@ -91,6 +98,12 @@ object YunaTouchReactions {
 object FloatingYunaStateHolder {
     private val _state = MutableStateFlow(FloatingOverlaySnapshot())
     val state: StateFlow<FloatingOverlaySnapshot> = _state.asStateFlow()
+
+    fun shouldUseBallOnly(
+        extraBallOnly: Boolean,
+        isSharingScreen: Boolean,
+        isWatchWithMeActive: Boolean
+    ): Boolean = extraBallOnly || (isSharingScreen && !isWatchWithMeActive)
 
     fun update(transform: (FloatingOverlaySnapshot) -> FloatingOverlaySnapshot) {
         _state.update(transform)

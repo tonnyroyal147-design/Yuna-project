@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Outer soft neon lavender glow -->
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#26C69BFF" />
+            <corners android:radius="28dp" />
+        </shape>
+    </item>
+    <!-- Mid subtle glow halo -->
+    <item
+        android:bottom="1dp"
+        android:left="1dp"
+        android:right="1dp"
+        android:top="1dp">
+        <shape android:shape="rectangle">
+            <solid android:color="#2EB786FF" />
+            <corners android:radius="27dp" />
+        </shape>
+    </item>
+    <!-- Frosted translucent dark-purple card body with thin neon lavender rim -->
+    <item
+        android:bottom="2dp"
+        android:left="2dp"
+        android:right="2dp"
+        android:top="2dp">
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="135"
+                android:endColor="#C8140C28"
+                android:centerColor="#C0221440"
+                android:startColor="#CE311E58" />
+            <corners android:radius="26dp" />
+            <stroke
+                android:width="1.4dp"
+                android:color="#FFD0ADFF" />
+        </shape>
+    </item>
+</layer-list>

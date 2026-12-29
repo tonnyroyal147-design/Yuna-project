@@ -9,6 +9,8 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.model.ActionLogCategory
+import com.example.model.ActionLogEntry
 import com.example.model.AiBrainMode
 import com.example.model.AiModelsState
 import com.example.model.AiProvider
@@ -18,6 +20,7 @@ import com.example.model.DailyMood
 import com.example.model.DailyTask
 import com.example.model.GameStats
 import com.example.model.LeadStage
+import com.example.model.MemoryRecord
 import com.example.model.MessageSender
 import com.example.model.MoodCheckInState
 import com.example.model.MoodEntry
@@ -73,8 +76,20 @@ data class YunaStoredData(
     val overlayPosYFraction: Float = 0.72f,
     val overlayCalmMode: Boolean = false,
     val overlayClimbObjects: Boolean = false,
+    val ballOnRightEdge: Boolean = true,
+    val ballPosYFraction: Float = 0.62f,
     val voiceSettings: VoiceSettingsState = VoiceSettingsState(),
-    val startedOfflineInAuto: Boolean = false
+    val startedOfflineInAuto: Boolean = false,
+    val memoryRecords: List<MemoryRecord> = emptyList(),
+    val actionLog: List<ActionLogEntry> = emptyList(),
+    val chattyModeEnabled: Boolean = false,
+    val lastUpdateCheckAtMs: Long = 0L,
+    val ignoredUpdateTag: String = "",
+    val updateGithubRepo: String = "",
+    val handsModeEnabled: Boolean = false,
+    val handsAllowedPackages: Set<String> = emptySet(),
+    val savedVrmFileName: String = "",
+    val prefer2dYuna: Boolean = false
 )
 
 class YunaPreferencesRepository(private val context: Context) {
@@ -115,8 +130,20 @@ class YunaPreferencesRepository(private val context: Context) {
         val OVERLAY_POS_Y = floatPreferencesKey("overlay_pos_y_fraction")
         val OVERLAY_CALM_MODE = booleanPreferencesKey("overlay_calm_mode")
         val OVERLAY_CLIMB_OBJECTS = booleanPreferencesKey("overlay_climb_objects")
+        val BALL_ON_RIGHT_EDGE = booleanPreferencesKey("ball_on_right_edge")
+        val BALL_POS_Y = floatPreferencesKey("ball_pos_y_fraction")
         val VOICE_SETTINGS_META = stringPreferencesKey("voice_settings_meta_json")
         val STARTED_OFFLINE_IN_AUTO = booleanPreferencesKey("started_offline_in_auto")
+        val MEMORY_RECORDS = stringPreferencesKey("memory_records_json")
+        val ACTION_LOG = stringPreferencesKey("action_log_json")
+        val CHATTY_MODE = booleanPreferencesKey("chatty_mode_enabled")
+        val LAST_UPDATE_CHECK_MS = stringPreferencesKey("last_update_check_ms")
+        val IGNORED_UPDATE_TAG = stringPreferencesKey("ignored_update_tag")
+        val UPDATE_GITHUB_REPO = stringPreferencesKey("update_github_repo")
+        val HANDS_MODE_ENABLED = booleanPreferencesKey("hands_mode_enabled")
+        val HANDS_ALLOWED_PACKAGES = stringPreferencesKey("hands_allowed_packages_json")
+        val SAVED_VRM_FILE_NAME = stringPreferencesKey("saved_vrm_file_name")
+        val PREFER_2D_YUNA = booleanPreferencesKey("prefer_2d_yuna")
     }
 
     val storedData: Flow<YunaStoredData> = context.yunaDataStore.data.map { prefs ->
@@ -158,9 +185,91 @@ class YunaPreferencesRepository(private val context: Context) {
             overlayPosYFraction = (prefs[Keys.OVERLAY_POS_Y] ?: 0.72f).coerceIn(0f, 1f),
             overlayCalmMode = prefs[Keys.OVERLAY_CALM_MODE] ?: false,
             overlayClimbObjects = prefs[Keys.OVERLAY_CLIMB_OBJECTS] ?: false,
+            ballOnRightEdge = prefs[Keys.BALL_ON_RIGHT_EDGE] ?: true,
+            ballPosYFraction = (prefs[Keys.BALL_POS_Y] ?: 0.62f).coerceIn(0f, 1f),
             voiceSettings = decodeVoiceSettings(prefs[Keys.VOICE_SETTINGS_META].orEmpty()),
-            startedOfflineInAuto = prefs[Keys.STARTED_OFFLINE_IN_AUTO] ?: false
+            startedOfflineInAuto = prefs[Keys.STARTED_OFFLINE_IN_AUTO] ?: false,
+            memoryRecords = decodeMemoryRecords(prefs[Keys.MEMORY_RECORDS].orEmpty()),
+            actionLog = decodeActionLog(prefs[Keys.ACTION_LOG].orEmpty()),
+            chattyModeEnabled = prefs[Keys.CHATTY_MODE] ?: false,
+            lastUpdateCheckAtMs = prefs[Keys.LAST_UPDATE_CHECK_MS]?.toLongOrNull() ?: 0L,
+            ignoredUpdateTag = prefs[Keys.IGNORED_UPDATE_TAG].orEmpty(),
+            updateGithubRepo = prefs[Keys.UPDATE_GITHUB_REPO].orEmpty(),
+            handsModeEnabled = prefs[Keys.HANDS_MODE_ENABLED] ?: false,
+            handsAllowedPackages = decodeStringSet(prefs[Keys.HANDS_ALLOWED_PACKAGES].orEmpty()),
+            savedVrmFileName = prefs[Keys.SAVED_VRM_FILE_NAME].orEmpty(),
+            prefer2dYuna = prefs[Keys.PREFER_2D_YUNA] ?: false
         )
+    }
+
+    suspend fun saveMemoryRecords(records: List<MemoryRecord>) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.MEMORY_RECORDS] = encodeMemoryRecords(records.take(150))
+        }
+    }
+
+    suspend fun saveActionLog(entries: List<ActionLogEntry>) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.ACTION_LOG] = encodeActionLog(entries.take(100))
+        }
+    }
+
+    suspend fun saveChattyMode(enabled: Boolean) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.CHATTY_MODE] = enabled
+        }
+    }
+
+    suspend fun saveLastUpdateCheckAtMs(timestampMs: Long) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.LAST_UPDATE_CHECK_MS] = timestampMs.toString()
+        }
+    }
+
+    suspend fun saveIgnoredUpdateTag(tag: String) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.IGNORED_UPDATE_TAG] = tag.trim().take(64)
+        }
+    }
+
+    suspend fun saveUpdateGithubRepo(repoSlug: String) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.UPDATE_GITHUB_REPO] = repoSlug.trim().take(120)
+        }
+    }
+
+    suspend fun saveHandsModeEnabled(enabled: Boolean) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.HANDS_MODE_ENABLED] = enabled
+        }
+    }
+
+    suspend fun saveHandsAllowedPackages(packages: Set<String>) {
+        val arr = JSONArray()
+        packages.sorted().forEach { arr.put(it) }
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.HANDS_ALLOWED_PACKAGES] = arr.toString()
+        }
+    }
+
+    suspend fun saveVrmPreferences(savedFileName: String, prefer2dYuna: Boolean) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.SAVED_VRM_FILE_NAME] = savedFileName.trim().take(120)
+            prefs[Keys.PREFER_2D_YUNA] = prefer2dYuna
+        }
+    }
+
+    private fun decodeStringSet(raw: String): Set<String> {
+        if (raw.isBlank()) return emptySet()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i).trim()
+                    if (v.isNotBlank()) add(v)
+                }
+            }
+        }.getOrDefault(emptySet())
     }
 
     suspend fun saveMemory(memory: YunaMemory) {
@@ -345,6 +454,13 @@ class YunaPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun saveBallPosition(onRightEdge: Boolean, yFraction: Float) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.BALL_ON_RIGHT_EDGE] = onRightEdge
+            prefs[Keys.BALL_POS_Y] = yFraction.coerceIn(0f, 1f)
+        }
+    }
+
     suspend fun saveVoiceCuteness(offset: Float) {
         context.yunaDataStore.edit { prefs ->
             prefs[Keys.VOICE_CUTENESS] = offset.coerceIn(-0.14f, 0.22f)
@@ -405,6 +521,11 @@ class YunaPreferencesRepository(private val context: Context) {
             if (!msg.modelLabel.isNullOrBlank()) {
                 obj.put("model", msg.modelLabel)
             }
+            if (msg.sourceFiles.isNotEmpty()) {
+                val srcArr = JSONArray()
+                msg.sourceFiles.forEach { srcArr.put(it) }
+                obj.put("sources", srcArr)
+            }
             array.put(obj)
         }
         return array.toString()
@@ -421,6 +542,13 @@ class YunaPreferencesRepository(private val context: Context) {
                         MessageSender.valueOf(obj.optString("sender", MessageSender.YUNA.name))
                     }.getOrDefault(MessageSender.YUNA)
                     val model = obj.optString("model").takeIf { it.isNotBlank() }
+                    val sources = buildList {
+                        obj.optJSONArray("sources")?.let { arr ->
+                            for (j in 0 until arr.length()) {
+                                arr.optString(j).takeIf { it.isNotBlank() }?.let { add(it) }
+                            }
+                        }
+                    }
                     add(
                         ChatMessage(
                             id = obj.optString("id"),
@@ -428,7 +556,8 @@ class YunaPreferencesRepository(private val context: Context) {
                             text = obj.optString("text"),
                             timestampMs = obj.optLong("ts", System.currentTimeMillis()),
                             hasScreenAttachment = obj.optBoolean("screen", false),
-                            modelLabel = model
+                            modelLabel = model,
+                            sourceFiles = sources
                         )
                     )
                 }
@@ -768,5 +897,86 @@ class YunaPreferencesRepository(private val context: Context) {
                 importedPiperVoices = piperList
             )
         }.getOrDefault(VoiceSettingsState())
+    }
+
+    private fun encodeMemoryRecords(records: List<MemoryRecord>): String {
+        val arr = JSONArray()
+        for (rec in records) {
+            arr.put(
+                JSONObject()
+                    .put("id", rec.id)
+                    .put("text", rec.text.take(300))
+                    .put("source", rec.source.take(40))
+                    .put("category", rec.category.take(32))
+                    .put("ts", rec.createdAtMs)
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeMemoryRecords(json: String): List<MemoryRecord> {
+        if (json.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(json)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val text = o.optString("text").trim()
+                    if (text.isNotBlank()) {
+                        add(
+                            MemoryRecord(
+                                id = o.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
+                                text = text,
+                                source = o.optString("source").ifBlank { "Manual" },
+                                category = o.optString("category").ifBlank { "Note" },
+                                createdAtMs = o.optLong("ts", System.currentTimeMillis())
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeActionLog(entries: List<ActionLogEntry>): String {
+        val arr = JSONArray()
+        for (e in entries) {
+            arr.put(
+                JSONObject()
+                    .put("id", e.id)
+                    .put("cat", e.category.name)
+                    .put("title", e.title.take(120))
+                    .put("detail", e.detail.take(180))
+                    .put("ts", e.timestampMs)
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeActionLog(json: String): List<ActionLogEntry> {
+        if (json.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(json)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val cat = runCatching {
+                        ActionLogCategory.valueOf(o.optString("cat", ActionLogCategory.TOOL.name))
+                    }.getOrDefault(ActionLogCategory.TOOL)
+                    val title = o.optString("title").trim()
+                    if (title.isNotBlank()) {
+                        add(
+                            ActionLogEntry(
+                                id = o.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
+                                category = cat,
+                                title = title,
+                                detail = o.optString("detail"),
+                                timestampMs = o.optLong("ts", System.currentTimeMillis())
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 }

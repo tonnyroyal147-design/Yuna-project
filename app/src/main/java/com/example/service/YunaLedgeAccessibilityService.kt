@@ -20,6 +20,11 @@ import android.view.accessibility.AccessibilityNodeInfo
 class YunaLedgeAccessibilityService : AccessibilityService() {
 
     companion object {
+        /** Set while connected, so Yuna can draw an accessibility overlay on low-memory phones. */
+        @Volatile
+        var instance: YunaLedgeAccessibilityService? = null
+            private set
+
         private const val MAX_VISITED_NODES = 120
         private const val MAX_TREE_DEPTH = 10
         private const val MIN_SCAN_INTERVAL_MS = 220L
@@ -30,6 +35,12 @@ class YunaLedgeAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        instance = this
+        if (ScreenFrameHolder.isSharing.value) {
+            runCatching {
+                FloatingYunaService.start(this, ballOnly = !WatchWithMeManager.state.value.isActive)
+            }
+        }
         ScreenLedgeHolder.setServiceConnected(true)
         refreshLedgesIfActive()
     }
@@ -42,7 +53,7 @@ class YunaLedgeAccessibilityService : AccessibilityService() {
             return
         }
         val overlay = FloatingYunaStateHolder.state.value
-        if (!overlay.isRunning || overlay.isHidden || overlay.calmModeEnabled) {
+        if (!overlay.isRunning || overlay.isBallOnly || overlay.isHidden || overlay.calmModeEnabled) {
             if (ScreenLedgeHolder.ledges.value.isNotEmpty()) {
                 ScreenLedgeHolder.clear()
             }
@@ -59,11 +70,14 @@ class YunaLedgeAccessibilityService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
+        instance = null
+        if (!android.provider.Settings.canDrawOverlays(this)) FloatingYunaService.stop(this)
         ScreenLedgeHolder.setServiceConnected(false)
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
+        instance = null
         ScreenLedgeHolder.setServiceConnected(false)
         super.onDestroy()
     }

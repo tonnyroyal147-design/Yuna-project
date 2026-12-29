@@ -47,6 +47,7 @@ import com.example.model.AiBrainMode
 import com.example.model.AiProvider
 import com.example.model.AiResponseState
 import com.example.model.YunaAccessory
+import com.example.model.YunaAnimationSet
 import com.example.model.YunaExpression
 import com.example.model.YunaMode
 import com.example.model.YunaMotion
@@ -69,10 +70,23 @@ import com.example.model.FocusPhase
 import com.example.model.OutreachEmailDraft
 import com.example.model.OutreachEmailDrafter
 import com.example.model.OutreachLead
+import com.example.knowledge.KnowledgeChunkHit
+import com.example.model.PreparedToolDraft
 import com.example.ui.components.GeminiFallbackDialog
 import com.example.ui.components.OnlineSendConfirmDialog
 import com.example.model.VoiceProfile
+import com.example.model.YunaSkill
+import com.example.ui.components.SkillApprovalDialog
 import com.example.ui.components.YunaAiModelsScreen
+import com.example.ui.components.HandsModeActions
+import com.example.ui.components.YunaHandsModeSheet
+import com.example.ui.components.YunaIdeaLabScreen
+import com.example.ui.components.YunaKnowledgeScreen
+import com.example.ui.components.YunaMemoryScreen
+import com.example.ui.components.YunaSkillsScreen
+import com.example.ui.components.YunaToolsSheet
+import com.example.ui.components.YunaUpdateActions
+import com.example.ui.components.YunaUpdateDialog
 import com.example.ui.components.YunaVoiceScreen
 import com.example.ui.components.YunaAvatar
 import com.example.ui.components.YunaChatPanel
@@ -136,6 +150,13 @@ fun YunaScreen(
     onScreenShareClick: () -> Unit,
     onStopScreenShare: () -> Unit,
     onAskAboutScreen: () -> Unit,
+    onStartWatchWithMe: () -> Unit = {},
+    onPauseResumeWatch: () -> Unit = {},
+    onToggleWatchMute: () -> Unit = {},
+    onReconnectWatch: () -> Unit = {},
+    onStopWatch: () -> Unit = {},
+    onApproveWatchNotesSave: () -> Unit = {},
+    onDiscardWatchNotes: () -> Unit = {},
     onSaveMemorySuggestion: (String) -> Unit,
     onDismissMemorySuggestion: (String) -> Unit,
     onToggleFocusPanel: () -> Unit,
@@ -242,7 +263,49 @@ fun YunaScreen(
     onOverlayOpacityChange: (Float) -> Unit = {},
     onCalmModeChange: (Boolean) -> Unit = {},
     onClimbObjectsChange: (Boolean) -> Unit = {},
-    onOpenAccessibilitySettings: () -> Unit = {}
+    onOpenAccessibilitySettings: () -> Unit = {},
+    onPreviewAnimationSet: (YunaAnimationSet?) -> Unit = {},
+    onOpenTools: () -> Unit = {},
+    onCloseTools: () -> Unit = {},
+    onCreateCalendarEvent: (PreparedToolDraft.CalendarEvent) -> Unit = {},
+    onOpenAppTool: (String) -> Unit = {},
+    onNavigateTool: (String) -> Unit = {},
+    onPrepareCallTool: (String) -> Unit = {},
+    onPrepareEmailTool: (PreparedToolDraft.Email) -> Unit = {},
+    onPrepareSmsTool: (PreparedToolDraft.Sms) -> Unit = {},
+    onWebSearch: (String) -> Unit = {},
+    onOpenSourceUrl: (String) -> Unit = {},
+    onClearActionLog: () -> Unit = {},
+    onOpenMemory: () -> Unit = {},
+    onCloseMemory: () -> Unit = {},
+    onAddMemoryRecord: (String, String) -> Unit = { _, _ -> },
+    onEditMemoryRecord: (String, String, String) -> Unit = { _, _, _ -> },
+    onDeleteMemoryRecord: (String) -> Unit = {},
+    onOpenKnowledge: () -> Unit = {},
+    onCloseKnowledge: () -> Unit = {},
+    onImportKnowledgeDocument: () -> Unit = {},
+    onSearchKnowledgeChunks: (String) -> List<KnowledgeChunkHit> = { emptyList() },
+    onDeleteKnowledgeDocument: (String) -> Unit = {},
+    onOpenSkills: () -> Unit = {},
+    onCloseSkills: () -> Unit = {},
+    onProposeSkill: (YunaSkill, Boolean) -> Unit = { _, _ -> },
+    onImportSkillFile: () -> Unit = {},
+    onApprovePendingSkill: () -> Unit = {},
+    onRejectPendingSkill: () -> Unit = {},
+    onToggleSkillEnabled: (String, Boolean) -> Unit = { _, _ -> },
+    onDeleteSkill: (String) -> Unit = {},
+    onRunSkill: (YunaSkill) -> Unit = {},
+    onOpenIdeaLab: () -> Unit = {},
+    onCloseIdeaLab: () -> Unit = {},
+    onResearchIdeaLab: (String) -> Unit = {},
+    onApproveIdeaLabSkill: (YunaSkill) -> Unit = {},
+    onCopyIdeaLabPrompt: (String) -> Unit = {},
+    onToggleChattyMode: (Boolean) -> Unit = {},
+    onOpenHandsMode: () -> Unit = {},
+    onCloseHandsMode: () -> Unit = {},
+    onToggleUse2dYuna: (Boolean) -> Unit = {},
+    handsModeActions: HandsModeActions = HandsModeActions(),
+    updateActions: YunaUpdateActions = YunaUpdateActions()
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val propPulse = remember { Animatable(0f) }
@@ -338,6 +401,8 @@ fun YunaScreen(
                                 selectedAccessory = state.selectedAccessory,
                                 isIdleLeaning = state.isIdleLeaning,
                                 isFocusBuddyActive = isFocusBuddyActive,
+                                activeReaction = state.activeReaction,
+                                previewAnimationSet = state.previewAnimationSet,
                                 compactAvatar = false
                             )
                             YunaTopBar(
@@ -362,6 +427,11 @@ fun YunaScreen(
                                 onOpenMorningBriefing = onOpenMorningBriefing,
                                 onOpenOutreach = onOpenOutreach,
                                 onOpenReminders = onOpenReminders,
+                                onOpenTools = onOpenTools,
+                                onOpenMemory = onOpenMemory,
+                                onOpenKnowledge = onOpenKnowledge,
+                                onOpenSkills = onOpenSkills,
+                                onOpenIdeaLab = onOpenIdeaLab,
                                 onToggleMotionPanel = onToggleMotionPanel,
                                 onToggleSleep = onToggleSleep,
                                 onPopOutClick = onPopOutClick,
@@ -399,6 +469,11 @@ fun YunaScreen(
                             onScreenShareClick = onScreenShareClick,
                             onStopScreenShare = onStopScreenShare,
                             onAskAboutScreen = onAskAboutScreen,
+                            onStartWatchWithMe = onStartWatchWithMe,
+                            onPauseResumeWatch = onPauseResumeWatch,
+                            onToggleWatchMute = onToggleWatchMute,
+                            onReconnectWatch = onReconnectWatch,
+                            onStopWatch = onStopWatch,
                             onSaveMemorySuggestion = onSaveMemorySuggestion,
                             onDismissMemorySuggestion = onDismissMemorySuggestion,
                             onLaunchGame = onLaunchGame,
@@ -459,6 +534,8 @@ fun YunaScreen(
                                 selectedAccessory = state.selectedAccessory,
                                 isIdleLeaning = state.isIdleLeaning,
                                 isFocusBuddyActive = isFocusBuddyActive,
+                                activeReaction = state.activeReaction,
+                                previewAnimationSet = state.previewAnimationSet,
                                 compactAvatar = showWeightedPanel
                             )
                             YunaTopBar(
@@ -485,6 +562,11 @@ fun YunaScreen(
                                 onOpenMorningBriefing = onOpenMorningBriefing,
                                 onOpenOutreach = onOpenOutreach,
                                 onOpenReminders = onOpenReminders,
+                                onOpenTools = onOpenTools,
+                                onOpenMemory = onOpenMemory,
+                                onOpenKnowledge = onOpenKnowledge,
+                                onOpenSkills = onOpenSkills,
+                                onOpenIdeaLab = onOpenIdeaLab,
                                 onToggleMotionPanel = onToggleMotionPanel,
                                 onToggleSleep = onToggleSleep,
                                 onPopOutClick = onPopOutClick,
@@ -525,6 +607,11 @@ fun YunaScreen(
                             onScreenShareClick = onScreenShareClick,
                             onStopScreenShare = onStopScreenShare,
                             onAskAboutScreen = onAskAboutScreen,
+                            onStartWatchWithMe = onStartWatchWithMe,
+                            onPauseResumeWatch = onPauseResumeWatch,
+                            onToggleWatchMute = onToggleWatchMute,
+                            onReconnectWatch = onReconnectWatch,
+                            onStopWatch = onStopWatch,
                             onSaveMemorySuggestion = onSaveMemorySuggestion,
                             onDismissMemorySuggestion = onDismissMemorySuggestion,
                             onLaunchGame = onLaunchGame,
@@ -559,6 +646,8 @@ fun YunaScreen(
                     onPickVrmModel = onPickVrmModel,
                     onPickAnimationFile = onPickAnimationFile,
                     onClose = onCloseMotionPanel,
+                    previewAnimationSet = state.previewAnimationSet,
+                    onPreviewAnimationSet = onPreviewAnimationSet,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .windowInsetsPadding(WindowInsets.safeDrawing)
@@ -649,6 +738,7 @@ fun YunaScreen(
             onToggleChibiMode = onToggleChibiMode,
             onToggleNightGlow = onToggleNightGlow,
             onTogglePillow = onTogglePillow,
+            onToggleChattyMode = onToggleChattyMode,
             onSelectAccessory = onSelectAccessory,
             onToggleVoiceReplies = onToggleVoiceReplies,
             onAddWidgetClick = onAddWidgetClick,
@@ -666,7 +756,10 @@ fun YunaScreen(
             onClimbObjectsChange = onClimbObjectsChange,
             onOpenAccessibilitySettings = onOpenAccessibilitySettings,
             onClearChat = onClearChat,
-            onForgetMe = onForgetMe
+            onForgetMe = onForgetMe,
+            onOpenHandsMode = onOpenHandsMode,
+            onToggleUse2dYuna = onToggleUse2dYuna,
+            updateActions = updateActions
         )
     }
 
@@ -711,7 +804,8 @@ fun YunaScreen(
             onSaveCustomElevenVoice = onSaveCustomElevenVoice,
             onImportPiperFolder = onImportPiperFolder,
             onImportPiperZip = onImportPiperZip,
-            onDismissFallbackNotice = onDismissVoiceFallbackNotice
+            onDismissFallbackNotice = onDismissVoiceFallbackNotice,
+            privateModeEnabled = state.aiModels.privateModeEnabled
         )
     }
 
@@ -729,6 +823,37 @@ fun YunaScreen(
             onSendOnline = onAcceptSendOnline,
             onKeepOnDevice = onKeepOnDevice,
             onCancel = onDismissOnlineSendPrompt
+        )
+    }
+
+    if (state.watchWithMe.pendingSavePrompt) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = onDiscardWatchNotes,
+            title = { Text(stringResource(R.string.watch_save_notes_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.watch_save_notes_body,
+                        state.watchWithMe.sessionNotes.size
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = onApproveWatchNotesSave,
+                    modifier = Modifier.testTag("watch_save_notes_confirm_button")
+                ) {
+                    Text(stringResource(R.string.watch_save_notes_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = onDiscardWatchNotes,
+                    modifier = Modifier.testTag("watch_save_notes_discard_button")
+                ) {
+                    Text(stringResource(R.string.watch_save_notes_discard))
+                }
+            }
         )
     }
 
@@ -795,6 +920,94 @@ fun YunaScreen(
             onDeleteTask = onDeleteDailyTask,
             onSpeakBriefing = onSpeakMorningBriefing,
             onDismiss = onCloseMorningBriefing
+        )
+    }
+
+    if (state.showToolsSheet) {
+        YunaToolsSheet(
+            actionLog = state.actionLog,
+            webSearch = state.webSearch,
+            googleWorkspace = state.googleWorkspace,
+            isPrivateOrOffline = state.aiModels.privateModeEnabled ||
+                state.aiModels.brainMode == AiBrainMode.OFFLINE,
+            onCreateCalendarEvent = onCreateCalendarEvent,
+            onOpenApp = onOpenAppTool,
+            onNavigate = onNavigateTool,
+            onPrepareCall = onPrepareCallTool,
+            onPrepareEmail = onPrepareEmailTool,
+            onPrepareSms = onPrepareSmsTool,
+            onWebSearch = onWebSearch,
+            onOpenSourceUrl = onOpenSourceUrl,
+            onClearActionLog = onClearActionLog,
+            onDismiss = onCloseTools
+        )
+    }
+
+    if (state.showMemoryScreen) {
+        YunaMemoryScreen(
+            records = state.memoryRecords,
+            onAddMemory = onAddMemoryRecord,
+            onEditMemory = onEditMemoryRecord,
+            onDeleteMemory = onDeleteMemoryRecord,
+            onDismiss = onCloseMemory
+        )
+    }
+
+    if (state.showKnowledgeScreen) {
+        YunaKnowledgeScreen(
+            docs = state.knowledgeDocs,
+            onImportDocument = onImportKnowledgeDocument,
+            onSearchChunks = onSearchKnowledgeChunks,
+            onDeleteDocument = onDeleteKnowledgeDocument,
+            onDismiss = onCloseKnowledge
+        )
+    }
+
+    if (state.showSkillsScreen) {
+        YunaSkillsScreen(
+            skills = state.skills,
+            onProposeSkill = onProposeSkill,
+            onImportSkillFile = onImportSkillFile,
+            onToggleSkillEnabled = onToggleSkillEnabled,
+            onDeleteSkill = onDeleteSkill,
+            onRunSkill = onRunSkill,
+            onDismiss = onCloseSkills
+        )
+    }
+
+    if (state.showIdeaLabScreen) {
+        YunaIdeaLabScreen(
+            ideaState = state.ideaLab,
+            isPrivateOrOffline = state.aiModels.privateModeEnabled ||
+                state.aiModels.brainMode == AiBrainMode.OFFLINE,
+            onResearchQuery = onResearchIdeaLab,
+            onApproveSaveSkill = onApproveIdeaLabSkill,
+            onCopyAiStudioPrompt = onCopyIdeaLabPrompt,
+            onOpenSourceUrl = onOpenSourceUrl,
+            onDismiss = onCloseIdeaLab
+        )
+    }
+
+    state.pendingSkillProposal?.let { proposal ->
+        SkillApprovalDialog(
+            proposal = proposal,
+            onApproveSave = onApprovePendingSkill,
+            onReject = onRejectPendingSkill
+        )
+    }
+
+    if (state.appUpdate.showUpdateDialog && state.appUpdate.availableRelease != null) {
+        YunaUpdateDialog(
+            updateState = state.appUpdate,
+            actions = updateActions
+        )
+    }
+
+    if (state.showHandsModeSheet) {
+        YunaHandsModeSheet(
+            handsState = state.handsMode,
+            actions = handsModeActions,
+            onDismiss = onCloseHandsMode
         )
     }
 }

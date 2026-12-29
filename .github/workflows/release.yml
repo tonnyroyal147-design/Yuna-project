@@ -1,0 +1,192 @@
+name: Build and Publish Signed Android Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Optional version name for manual private build (e.g. 1.2.0)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build Signed APK & Publish GitHub Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Validate signing secrets
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_STORE_PASSWORD" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
+            echo "::error::Missing required GitHub Secrets: ANDROID_KEYSTORE_BASE64, ANDROID_STORE_PASSWORD, and ANDROID_KEY_PASSWORD must all be configured."
+            exit 1
+          fi
+
+      - name: Decode release keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > "$RUNNER_TEMP/release-keystore.jks"
+          test -s "$RUNNER_TEMP/release-keystore.jks"
+
+      - name: Compute versionName, increasing versionCode, and release notes
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            RAW_VER="${INPUT_VERSION#v}"
+            if [ -n "$RAW_VER" ]; then
+              TAG_NAME="v${RAW_VER}"
+              VERSION_NAME="$RAW_VER"
+            else
+              TAG_NAME="v0.0.${RUN_NUMBER}"
+              VERSION_NAME="1.0.${RUN_NUMBER}"
+            fi
+          else
+            TAG_NAME="$REF_NAME"
+            VERSION_NAME="${TAG_NAME#v}"
+          fi
+
+          if [ -z "$VERSION_NAME" ]; then
+            echo "::error::Tag name '$TAG_NAME' did not produce a valid versionName."
+            exit 1
+          fi
+
+          # Derive a monotonically increasing versionCode from semver (MAJOR*10000 + MINOR*100 + PATCH)
+          # + run_number safety floor so upgrades always satisfy newVersionCode > oldVersionCode.
+          if [[ "$VERSION_NAME" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            MAJOR="${BASH_REMATCH[1]}"
+            MINOR="${BASH_REMATCH[2]}"
+            PATCH="${BASH_REMATCH[3]}"
+            VERSION_CODE=$(( MAJOR * 10000 + MINOR * 100 + PATCH ))
+          elif [[ "$VERSION_NAME" =~ ^([0-9]+)\.([0-9]+)$ ]]; then
+            MAJOR="${BASH_REMATCH[1]}"
+            MINOR="${BASH_REMATCH[2]}"
+            VERSION_CODE=$(( MAJOR * 10000 + MINOR * 100 ))
+          else
+            TAG_COUNT=$(git tag -l 'v*' | wc -l | tr -d ' ')
+            VERSION_CODE=$(( 100 + TAG_COUNT + RUN_NUMBER ))
+          fi
+
+          if [ "$VERSION_CODE" -le 1 ]; then
+            VERSION_CODE=$(( 100 + RUN_NUMBER ))
+          fi
+
+          echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "apk_name=yuna-v${VERSION_NAME}.apk" >> "$GITHUB_OUTPUT"
+
+          # Collect release notes from annotated tag message and recent commits.
+          PREV_TAG=$(git tag -l 'v*' --sort=-v:refname | grep -v "^${TAG_NAME}$" | head -n 1 || true)
+          {
+            TAG_MSG=$(git tag -l --format='%(contents)' "$TAG_NAME" 2>/dev/null | sed '/^[[:space:]]*$/d' || true)
+            if [ -n "$TAG_MSG" ]; then
+              echo "$TAG_MSG"
+              echo ""
+            fi
+            echo "### Changes"
+            if [ "$EVENT_NAME" = "push" ] && [ -n "$PREV_TAG" ]; then
+              git log "${PREV_TAG}..${TAG_NAME}" --pretty=format:"- %s" --no-merges
+            elif [ -n "$PREV_TAG" ]; then
+              git log "${PREV_TAG}..HEAD" --pretty=format:"- %s" --no-merges
+            else
+              git log -n 20 HEAD --pretty=format:"- %s" --no-merges
+            fi
+            echo ""
+          } > "$RUNNER_TEMP/release-notes.md"
+
+          echo "Computed tag=$TAG_NAME versionName=$VERSION_NAME versionCode=$VERSION_CODE"
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x ./gradlew
+
+      - name: Build signed release APK
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/release-keystore.jks
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          APP_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          APP_VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          UPDATE_GITHUB_REPO: ${{ github.repository }}
+        run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Prepare APK, SHA-256 checksum, and final release notes
+        id: artifact
+        env:
+          APK_NAME: ${{ steps.meta.outputs.apk_name }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/release-out"
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/release-out/$APK_NAME"
+
+          cd "$RUNNER_TEMP/release-out"
+          SHA256=$(sha256sum "$APK_NAME" | awk '{print $1}')
+          printf '%s  %s\n' "$SHA256" "$APK_NAME" > "${APK_NAME}.sha256"
+          APK_BYTES=$(stat -c%s "$APK_NAME")
+
+          {
+            cat "$RUNNER_TEMP/release-notes.md"
+            echo ""
+            echo "### Release details"
+            echo "- Version: \`${VERSION_NAME}\`"
+            echo "- Version code: \`${VERSION_CODE}\`"
+            echo "- APK size: \`${APK_BYTES}\` bytes"
+            echo "- SHA-256: \`${SHA256}\`"
+            echo ""
+            echo "Signed with Yuna's release keystore so updating (including via Settings → About → Install update from file for private repos) keeps your settings, memory, encrypted keys, and imported model."
+          } > "$RUNNER_TEMP/release-body.md"
+
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+
+      - name: Upload signed APK & checksum workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: yuna-v${{ steps.meta.outputs.version_name }}-apk
+          path: |
+            ${{ runner.temp }}/release-out/${{ steps.meta.outputs.apk_name }}
+            ${{ runner.temp }}/release-out/${{ steps.meta.outputs.apk_name }}.sha256
+          retention-days: 30
+
+      - name: Publish GitHub Release (private or public repository)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag_name }}
+          name: Yuna ${{ steps.meta.outputs.tag_name }}
+          body_path: ${{ runner.temp }}/release-body.md
+          draft: false
+          prerelease: false
+          files: |
+            ${{ runner.temp }}/release-out/${{ steps.meta.outputs.apk_name }}
+            ${{ runner.temp }}/release-out/${{ steps.meta.outputs.apk_name }}.sha256
+
+      - name: Remove temporary keystore from runner
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release-keystore.jks"

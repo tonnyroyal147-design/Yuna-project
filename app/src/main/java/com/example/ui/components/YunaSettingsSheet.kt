@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Checkroom
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -35,6 +36,8 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.MeetingRoom
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PanTool
+import androidx.compose.material.icons.rounded.ViewInAr
 import androidx.compose.material.icons.rounded.Weekend
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
@@ -111,6 +114,7 @@ fun YunaSettingsSheet(
     onToggleChibiMode: (Boolean) -> Unit = {},
     onToggleNightGlow: (Boolean) -> Unit = {},
     onTogglePillow: (Boolean) -> Unit = {},
+    onToggleChattyMode: (Boolean) -> Unit = {},
     onSelectAccessory: (YunaAccessory) -> Unit = {},
     onToggleVoiceReplies: (Boolean) -> Unit,
     onAddWidgetClick: () -> Unit,
@@ -128,7 +132,10 @@ fun YunaSettingsSheet(
     onClimbObjectsChange: (Boolean) -> Unit = {},
     onOpenAccessibilitySettings: () -> Unit = {},
     onClearChat: () -> Unit,
-    onForgetMe: () -> Unit
+    onForgetMe: () -> Unit,
+    onOpenHandsMode: () -> Unit = {},
+    onToggleUse2dYuna: (Boolean) -> Unit = {},
+    updateActions: YunaUpdateActions = YunaUpdateActions()
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var nameInput by remember(state.memory.userName) { mutableStateOf(state.memory.userName) }
@@ -269,6 +276,72 @@ fun YunaSettingsSheet(
                 }
             }
 
+            // Hands mode entry point (off by default; only mode that taps/types)
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = if (state.handsMode.enabled) {
+                    MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (state.handsMode.enabled) MaterialTheme.colorScheme.tertiary
+                    else MaterialTheme.colorScheme.outlineVariant
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .clickable(onClick = onOpenHandsMode)
+                    .testTag("open_hands_mode_button")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PanTool,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.settings_hands_mode_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        val statusText = if (state.handsMode.enabled) {
+                            "On • ${state.handsMode.allowedPackages.size} allowed apps"
+                        } else {
+                            "Off by default • Only mode that taps or types"
+                        }
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
             // Floating Companion overlay controls (WindowManager, transparent background)
             FloatingCompanionSection(
                 isRunning = state.isFloatingOverlayActive,
@@ -335,6 +408,14 @@ fun YunaSettingsSheet(
             ) {
                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                     SettingsToggleRow(
+                        icon = Icons.Rounded.ViewInAr,
+                        label = stringResource(R.string.settings_use_2d_yuna),
+                        checked = state.vrmState.prefer2dYuna || !state.vrmState.useVrmMode,
+                        onCheckedChange = onToggleUse2dYuna,
+                        tag = "toggle_use_2d_yuna"
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsToggleRow(
                         icon = Icons.Rounded.DarkMode,
                         label = stringResource(R.string.settings_dark_mode),
                         checked = state.isDarkMode,
@@ -389,6 +470,39 @@ fun YunaSettingsSheet(
                         onCheckedChange = onToggleVoiceReplies,
                         tag = "toggle_voice_replies"
                     )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ChatBubbleOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.settings_chatty_mode_title),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_chatty_mode_desc),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = state.chattyModeEnabled,
+                            onCheckedChange = onToggleChattyMode,
+                            modifier = Modifier.testTag("settings_chatty_mode_switch")
+                        )
+                    }
                 }
             }
 
@@ -494,6 +608,14 @@ fun YunaSettingsSheet(
                     Text(stringResource(R.string.settings_forget_me), maxLines = 1)
                 }
             }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // About & public GitHub Releases updates
+            YunaAboutUpdateSection(
+                updateState = state.appUpdate,
+                actions = updateActions
+            )
 
             Spacer(Modifier.height(2.dp))
             Text(

@@ -45,9 +45,15 @@ import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MicOff
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.ScreenShare
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.StopCircle
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -85,6 +91,8 @@ import com.example.model.ChatMessage
 import com.example.model.MemoryKind
 import com.example.model.MemorySuggestion
 import com.example.model.MessageSender
+import com.example.model.WatchConnectionStatus
+import com.example.model.WatchWithMeState
 import com.example.model.YunaMode
 import com.example.model.YunaUiState
 import com.example.ui.theme.LocalYunaColors
@@ -101,6 +109,11 @@ fun YunaChatPanel(
     onScreenShareClick: () -> Unit,
     onStopScreenShare: () -> Unit,
     onAskAboutScreen: () -> Unit,
+    onStartWatchWithMe: () -> Unit = {},
+    onPauseResumeWatch: () -> Unit = {},
+    onToggleWatchMute: () -> Unit = {},
+    onReconnectWatch: () -> Unit = {},
+    onStopWatch: () -> Unit = {},
     onSaveMemorySuggestion: (String) -> Unit,
     onDismissMemorySuggestion: (String) -> Unit,
     onLaunchGame: (YunaGameType) -> Unit,
@@ -187,8 +200,20 @@ fun YunaChatPanel(
                 Spacer(Modifier.height(10.dp))
             }
 
-            // Active Screen Share Indicator Bar
-            AnimatedVisibility(visible = state.isSharingScreen) {
+            // Stage 5: Active "Watch with me" Indicator Bar
+            AnimatedVisibility(visible = state.watchWithMe.isActive) {
+                WatchWithMeBanner(
+                    watch = state.watchWithMe,
+                    onPauseResume = onPauseResumeWatch,
+                    onToggleMute = onToggleWatchMute,
+                    onReconnect = onReconnectWatch,
+                    onStop = onStopWatch,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                )
+            }
+
+            // Active Screen Share Indicator Bar (hidden when Watch banner is showing)
+            AnimatedVisibility(visible = state.isSharingScreen && !state.watchWithMe.isActive) {
                 ScreenSharingBanner(
                     hasFrame = state.hasScreenFrame,
                     onAskTips = onAskAboutScreen,
@@ -260,6 +285,38 @@ fun YunaChatPanel(
                             )
                             Text(
                                 text = stringResource(mode.labelRes),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+                if (!state.watchWithMe.isActive) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = extras.mintPill.copy(alpha = 0.85f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .heightIn(min = 40.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable(onClick = onStartWatchWithMe)
+                            .testTag("watch_with_me_button")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Visibility,
+                                contentDescription = stringResource(R.string.watch_title),
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.watch_banner_button),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1
@@ -418,6 +475,125 @@ fun YunaChatPanel(
                         contentDescription = stringResource(R.string.action_send),
                         tint = if (canSend) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WatchWithMeBanner(
+    watch: WatchWithMeState,
+    onPauseResume: () -> Unit,
+    onToggleMute: () -> Unit,
+    onReconnect: () -> Unit,
+    onStop: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val extras = LocalYunaColors.current
+    val pulse = rememberInfiniteTransition(label = "watch_pulse")
+    val dotAlpha by pulse.animateFloat(
+        initialValue = 0.4f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(750), RepeatMode.Reverse),
+        label = "watch_dot"
+    )
+    val label = when {
+        watch.status == WatchConnectionStatus.RECONNECTING -> stringResource(R.string.watch_status_reconnecting)
+        watch.isPaused -> stringResource(R.string.watch_status_paused)
+        watch.isMuted -> stringResource(R.string.watch_status_muted)
+        watch.isOnlineMode -> stringResource(R.string.watch_status_online)
+        else -> stringResource(R.string.watch_status_offline)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = extras.lavenderPill.copy(alpha = 0.78f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("watch_active_banner")
+    ) {
+        Column(
+            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 2.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .alpha(if (watch.isPaused) 1f else dotAlpha)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                watch.isPaused -> MaterialTheme.colorScheme.outline
+                                watch.isOnlineMode -> MaterialTheme.colorScheme.tertiary
+                                else -> MaterialTheme.colorScheme.primary
+                            }
+                        )
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = stringResource(R.string.watch_notes_count, watch.sessionNotes.size),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+                IconButton(
+                    onClick = onPauseResume,
+                    modifier = Modifier.testTag("watch_pause_resume_button")
+                ) {
+                    Icon(
+                        imageVector = if (watch.isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                        contentDescription = stringResource(
+                            if (watch.isPaused) R.string.watch_action_resume else R.string.watch_action_pause
+                        ),
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                IconButton(
+                    onClick = onToggleMute,
+                    modifier = Modifier.testTag("watch_mute_button")
+                ) {
+                    Icon(
+                        imageVector = if (watch.isMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
+                        contentDescription = stringResource(
+                            if (watch.isMuted) R.string.watch_action_unmute else R.string.watch_action_mute
+                        ),
+                        tint = if (watch.isMuted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                IconButton(
+                    onClick = onReconnect,
+                    modifier = Modifier.testTag("watch_reconnect_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = stringResource(R.string.watch_action_reconnect),
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                IconButton(
+                    onClick = onStop,
+                    modifier = Modifier.testTag("watch_stop_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.StopCircle,
+                        contentDescription = stringResource(R.string.watch_action_stop),
+                        tint = MaterialTheme.colorScheme.error
                     )
                 }
             }
@@ -590,6 +766,19 @@ private fun ChatBubble(message: ChatMessage) {
                         else -> MaterialTheme.colorScheme.onSurface
                     },
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                )
+            }
+
+            if (!isUser && !message.isError && message.sourceFiles.isNotEmpty()) {
+                Text(
+                    text = stringResource(R.string.knowledge_used_sources, message.sourceFiles.joinToString(", ")),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .padding(start = 6.dp, top = 2.dp)
+                        .testTag("chat_message_sources_label")
                 )
             }
 

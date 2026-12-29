@@ -16,8 +16,12 @@ android {
     applicationId = "com.aistudio.yuna.kzvprq"
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 1
+    versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0"
+    val updateRepo = System.getenv("UPDATE_GITHUB_REPO")?.trim().orEmpty()
+      .replace("\\", "")
+      .replace("\"", "")
+    buildConfigField("String", "UPDATE_GITHUB_REPO", "\"$updateRepo\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -124,6 +128,7 @@ dependencies {
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.vosk.android)
   implementation(libs.litertlm.android)
+  implementation(libs.mlkit.text.recognition)
   implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar"))))
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)

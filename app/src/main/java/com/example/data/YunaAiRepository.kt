@@ -220,4 +220,30 @@ class YunaAiRepository {
             )
         }
     }
+
+    suspend fun generateStructuredReply(
+        systemPrompt: String,
+        userPrompt: String
+    ): String {
+        val systemContent = content { text(systemPrompt) }
+        val primary = buildModel(PRIMARY_MODEL, ThinkingLevel.LOW, systemContent)
+        val backup = buildModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, systemContent)
+        val payload = content("user") { text(userPrompt) }
+        try {
+            return withTimeout(FIRST_TIMEOUT_MS) {
+                primary.generateContent(payload).text.orEmpty().trim()
+            }
+        } catch (timeout: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Structured primary timed out, switching to fallback", timeout)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (err: Exception) {
+            if (!shouldRetryOnFallback(err)) throw err
+            Log.w(TAG, "Structured primary transient failure, switching to fallback", err)
+        }
+        return withTimeout(SECOND_TIMEOUT_MS) {
+            backup.generateContent(payload).text.orEmpty().trim()
+        }
+    }
 }

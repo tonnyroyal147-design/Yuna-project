@@ -4,7 +4,11 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import com.example.R
 import com.example.game.ActiveGameState
+import com.example.knowledge.KnowledgeDocument
 import com.example.wake.WakeWordRuntimeStatus
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 
 enum class YunaExpression {
@@ -118,7 +122,8 @@ data class ChatMessage(
     val hasScreenAttachment: Boolean = false,
     val isError: Boolean = false,
     val showsGameCards: Boolean = false,
-    val modelLabel: String? = null
+    val modelLabel: String? = null,
+    val sourceFiles: List<String> = emptyList()
 )
 
 data class YunaMemory(
@@ -152,6 +157,7 @@ enum class YunaMotion(
 
 sealed interface VrmBridgeCommand {
     data class PlayMotion(val motionId: String, val seq: Long) : VrmBridgeCommand
+    data class ReloadSavedVrm(val seq: Long) : VrmBridgeCommand
     data class LoadVrm(val fileName: String, val base64: String, val seq: Long) : VrmBridgeCommand
     data class LoadAnimation(
         val motionId: String,
@@ -163,13 +169,15 @@ sealed interface VrmBridgeCommand {
 
 data class VrmStageState(
     val useVrmMode: Boolean = false,
+    val prefer2dYuna: Boolean = false,
+    val savedVrmFileName: String = "",
     val modelLoaded: Boolean = false,
     val activeMotion: String = YunaMotion.IDLE.id,
     val selectedUploadSlot: YunaMotion = YunaMotion.WALK,
     val loadedMotions: Set<String> = emptySet(),
     val loadedFiles: Map<String, String> = emptyMap(),
     val missingFiles: List<String> = YunaMotion.entries.map { it.fileName },
-    val statusMessage: String = "Missing yuna.vrm and .vrma animation files — holding calm standing pose.",
+    val statusMessage: String = "No .vrm saved yet — upload a .vrm model to make it your main Yuna.",
     val voiceVolume: Float = 0f,
     val pendingCommand: VrmBridgeCommand? = null
 )
@@ -246,8 +254,21 @@ enum class MemoryKind { NAME, PREFERENCE }
 data class MemorySuggestion(
     val id: String = UUID.randomUUID().toString(),
     val kind: MemoryKind,
-    val value: String
+    val value: String,
+    val source: String = "Chat",
+    val timestampMs: Long = System.currentTimeMillis()
 )
+
+data class MemoryRecord(
+    val id: String = UUID.randomUUID().toString(),
+    val text: String,
+    val source: String = "Manual",
+    val category: String = "Note",
+    val createdAtMs: Long = System.currentTimeMillis()
+) {
+    fun formattedDate(): String =
+        SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(createdAtMs))
+}
 
 enum class FocusPhase { FOCUS, BREAK }
 
@@ -362,6 +383,7 @@ data class YunaUiState(
     val isSharingScreen: Boolean = false,
     val hasScreenFrame: Boolean = false,
     val isLookingAtScreen: Boolean = false,
+    val watchWithMe: WatchWithMeState = WatchWithMeState(),
     val isFloatingOverlayActive: Boolean = false,
     val isFloatingOverlayHidden: Boolean = false,
     val calmModeEnabled: Boolean = false,
@@ -404,7 +426,26 @@ data class YunaUiState(
     val gameStats: GameStats = GameStats(),
     val moodCheckIn: MoodCheckInState = MoodCheckInState(),
     val pendingMemories: List<MemorySuggestion> = emptyList(),
+    val memoryRecords: List<MemoryRecord> = emptyList(),
+    val knowledgeDocs: List<KnowledgeDocument> = emptyList(),
+    val actionLog: List<ActionLogEntry> = emptyList(),
+    val webSearch: WebSearchState = WebSearchState(),
+    val googleWorkspace: GoogleWorkspaceStatus = GoogleWorkspaceStatus(),
+    val showToolsSheet: Boolean = false,
+    val showMemoryScreen: Boolean = false,
+    val showKnowledgeScreen: Boolean = false,
+    val showSkillsScreen: Boolean = false,
+    val skills: List<YunaSkill> = emptyList(),
+    val pendingSkillProposal: PendingSkillProposal? = null,
+    val showIdeaLabScreen: Boolean = false,
+    val ideaLab: IdeaLabUiState = IdeaLabUiState(),
+    val showHandsModeSheet: Boolean = false,
+    val handsMode: HandsModeUiState = HandsModeUiState(),
+    val chattyModeEnabled: Boolean = false,
+    val appUpdate: AppUpdateUiState = AppUpdateUiState(),
     val vrmState: VrmStageState = VrmStageState(),
+    val activeReaction: YunaAnimationSet? = null,
+    val previewAnimationSet: YunaAnimationSet? = null,
     val snackMessage: String? = null,
     val reactionBurstId: Long = 0L
 )

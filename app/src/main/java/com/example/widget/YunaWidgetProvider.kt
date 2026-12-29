@@ -6,43 +6,93 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import android.os.Bundle
+import android.view.View
 import android.widget.RemoteViews
 import com.example.MainActivity
 import com.example.R
+import java.util.Calendar
+
+enum class WidgetSizeBucket {
+    SMALL,
+    MEDIUM,
+    WIDE
+}
+
+enum class WidgetTimePose {
+    MORNING,
+    DAY,
+    EVENING,
+    NIGHT,
+    CHARGING
+}
 
 /**
- * Interactive home screen companion widget for Yuna.
- * Lets users tap Yuna to cycle moods & greetings, toggle sleep/wake right on the
- * home screen, or jump straight into text chat or voice chat.
+ * Pure, testable resolver for Yuna's home-screen widget sizing, greeting, and pose.
+ */
+object YunaWidgetResolver {
+    fun resolveSizeBucket(minWidthDp: Int): WidgetSizeBucket = when {
+        minWidthDp <= 0 -> WidgetSizeBucket.MEDIUM
+        minWidthDp < 190 -> WidgetSizeBucket.SMALL
+        minWidthDp >= 310 -> WidgetSizeBucket.WIDE
+        else -> WidgetSizeBucket.MEDIUM
+    }
+
+    fun resolvePose(hourOfDay: Int, isCharging: Boolean): WidgetTimePose {
+        if (isCharging) return WidgetTimePose.CHARGING
+        return when (hourOfDay) {
+            in 5..11 -> WidgetTimePose.MORNING
+            in 12..16 -> WidgetTimePose.DAY
+            in 17..20 -> WidgetTimePose.EVENING
+            else -> WidgetTimePose.NIGHT
+        }
+    }
+
+    fun resolveGreeting(hourOfDay: Int, isCharging: Boolean, userName: String = ""): String {
+        val nameSuffix = userName.trim().takeIf { it.isNotBlank() }?.let { ", $it" }.orEmpty()
+        if (isCharging) return "Powering up$nameSuffix!"
+        return when (hourOfDay) {
+            in 5..11 -> "Good morning$nameSuffix~"
+            in 12..16 -> "Good afternoon$nameSuffix!"
+            in 17..20 -> "Good evening$nameSuffix~"
+            else -> "Sweet night$nameSuffix"
+        }
+    }
+
+    fun poseDrawableRes(pose: WidgetTimePose): Int = when (pose) {
+        WidgetTimePose.CHARGING -> R.drawable.yuna_pose_cheering
+        WidgetTimePose.MORNING -> R.drawable.yuna_pose_waving
+        WidgetTimePose.DAY -> R.drawable.yuna_widget_happy
+        WidgetTimePose.EVENING -> R.drawable.yuna_pose_sitting
+        WidgetTimePose.NIGHT -> R.drawable.yuna_pose_sleeping
+    }
+}
+
+/**
+ * Battery-friendly frosted home-screen widget for Yuna.
+ * - Uses system TextClock (zero polling timers).
+ * - Switches pose automatically for morning, day, evening, night, and charging.
+ * - Resizes cleanly between small (Yuna only), medium, and wide layouts.
+ * - Three round quick buttons: Talk, Type, Reminders.
  */
 class YunaWidgetProvider : AppWidgetProvider() {
 
     companion object {
         const val ACTION_TAP_YUNA = "com.example.widget.ACTION_TAP_YUNA"
-        const val ACTION_TOGGLE_SLEEP = "com.example.widget.ACTION_TOGGLE_SLEEP"
         const val EXTRA_OPEN_VOICE = "extra_open_voice"
+        const val EXTRA_OPEN_TYPE = "extra_open_type"
+        const val EXTRA_OPEN_REMINDERS = "extra_open_reminders"
 
         private const val PREFS_NAME = "yuna_widget_state"
-        private const val KEY_MOOD = "mood" // 0=idle, 1=happy, 2=sleepy
         private const val KEY_USER_NAME = "user_name"
         private const val KEY_MODE_LABEL = "mode_label"
-        private const val KEY_LINE_INDEX = "line_index"
+        private const val KEY_MOOD = "mood"
 
         const val MOOD_IDLE = 0
         const val MOOD_HAPPY = 1
         const val MOOD_SLEEPY = 2
-
-        private val HAPPY_LINES = listOf(
-            "Hehe, hi! Ready for a quest~",
-            "Boop! Missed seeing you!",
-            "Sparkle time! Tap Chat to hang out~"
-        )
-
-        private val IDLE_LINES = listOf(
-            "Hanging out on your home screen~",
-            "Need help with a game, study, or code?",
-            "Tap me anytime to say hi!"
-        )
 
         fun syncFromApp(
             context: Context,
@@ -59,106 +109,86 @@ class YunaWidgetProvider : AppWidgetProvider() {
             updateAll(context)
         }
 
-        fun updateAll(context: Context) {
+        fun updateAll(context: Context, chargingOverride: Boolean? = null) {
             val manager = AppWidgetManager.getInstance(context)
             val ids = manager.getAppWidgetIds(
                 ComponentName(context, YunaWidgetProvider::class.java)
             )
-            if (ids.isNotEmpty()) {
-                for (id in ids) {
-                    updateWidget(context, manager, id)
-                }
+            for (id in ids) {
+                updateWidget(context, manager, id, manager.getAppWidgetOptions(id), chargingOverride)
             }
+        }
+
+        private fun isDeviceCharging(context: Context): Boolean {
+            return runCatching {
+                val sticky = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                    ?: return false
+                val status = sticky.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                    status == BatteryManager.BATTERY_STATUS_FULL
+            }.getOrDefault(false)
         }
 
         private fun updateWidget(
             context: Context,
             manager: AppWidgetManager,
-            appWidgetId: Int
+            appWidgetId: Int,
+            options: Bundle?,
+            chargingOverride: Boolean? = null
         ) {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val mood = prefs.getInt(KEY_MOOD, MOOD_IDLE)
             val userName = prefs.getString(KEY_USER_NAME, "").orEmpty()
-            val modeLabel = prefs.getString(KEY_MODE_LABEL, null)
-                ?: context.getString(R.string.mode_chat)
-            val lineIdx = prefs.getInt(KEY_LINE_INDEX, 0)
+            val minWidthDp = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250) ?: 250
+            val bucket = YunaWidgetResolver.resolveSizeBucket(minWidthDp)
 
-            val avatarRes = when (mood) {
-                MOOD_HAPPY -> R.drawable.yuna_widget_happy
-                MOOD_SLEEPY -> R.drawable.yuna_widget_sleepy
-                else -> R.drawable.yuna_widget_idle
+            val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+            val isCharging = chargingOverride ?: isDeviceCharging(context)
+            val pose = YunaWidgetResolver.resolvePose(hour, isCharging)
+            val avatarRes = YunaWidgetResolver.poseDrawableRes(pose)
+            val greeting = YunaWidgetResolver.resolveGreeting(hour, isCharging, userName)
+
+            val layoutRes = when (bucket) {
+                WidgetSizeBucket.SMALL -> R.layout.widget_yuna_small
+                WidgetSizeBucket.MEDIUM -> R.layout.widget_yuna
+                WidgetSizeBucket.WIDE -> R.layout.widget_yuna_wide
             }
 
-            val prefix = if (userName.isNotBlank()) "$userName! " else ""
-            val bubbleText = when (mood) {
-                MOOD_HAPPY -> prefix + HAPPY_LINES[lineIdx % HAPPY_LINES.size]
-                MOOD_SLEEPY -> "Zzz… tap Wake when you need me~"
-                else -> prefix + IDLE_LINES[lineIdx % IDLE_LINES.size]
-            }
-
-            val sleepLabel = if (mood == MOOD_SLEEPY) {
-                context.getString(R.string.widget_action_wake)
-            } else {
-                context.getString(R.string.widget_action_sleep)
-            }
-
-            val views = RemoteViews(context.packageName, R.layout.widget_yuna).apply {
+            val openAppIntent = activityPendingIntent(context, 201) { }
+            val views = RemoteViews(context.packageName, layoutRes).apply {
                 setImageViewResource(R.id.widget_avatar, avatarRes)
-                setTextViewText(R.id.widget_mode, modeLabel)
-                setTextViewText(R.id.widget_bubble, bubbleText)
-                setTextViewText(R.id.widget_btn_sleep, sleepLabel)
+                setViewVisibility(R.id.widget_charging_badge, if (isCharging) View.VISIBLE else View.GONE)
+                setOnClickPendingIntent(R.id.widget_root, openAppIntent)
+                setOnClickPendingIntent(R.id.widget_avatar, openAppIntent)
 
-                // Tap Yuna portrait -> cycle mood/greeting
-                setOnClickPendingIntent(
-                    R.id.widget_avatar,
-                    broadcastPendingIntent(context, ACTION_TAP_YUNA, 101)
-                )
-
-                // Tap Sleep/Wake -> toggle sleepy mode
-                setOnClickPendingIntent(
-                    R.id.widget_btn_sleep,
-                    broadcastPendingIntent(context, ACTION_TOGGLE_SLEEP, 102)
-                )
-
-                // Tap Chat or root -> open app
-                val chatIntent = Intent(context, MainActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                if (bucket != WidgetSizeBucket.SMALL) {
+                    setTextViewText(R.id.widget_greeting, greeting)
+                    setOnClickPendingIntent(
+                        R.id.widget_btn_voice,
+                        activityPendingIntent(context, 202) { putExtra(EXTRA_OPEN_VOICE, true) }
+                    )
+                    setOnClickPendingIntent(
+                        R.id.widget_btn_type,
+                        activityPendingIntent(context, 203) { putExtra(EXTRA_OPEN_TYPE, true) }
+                    )
+                    setOnClickPendingIntent(
+                        R.id.widget_btn_reminders,
+                        activityPendingIntent(context, 204) { putExtra(EXTRA_OPEN_REMINDERS, true) }
+                    )
                 }
-                val chatPending = PendingIntent.getActivity(
-                    context,
-                    201,
-                    chatIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-                setOnClickPendingIntent(R.id.widget_btn_chat, chatPending)
-                setOnClickPendingIntent(R.id.widget_root, chatPending)
-
-                // Tap Voice -> open app and start voice chat
-                val voiceIntent = Intent(context, MainActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                    putExtra(EXTRA_OPEN_VOICE, true)
-                }
-                val voicePending = PendingIntent.getActivity(
-                    context,
-                    202,
-                    voiceIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-                setOnClickPendingIntent(R.id.widget_btn_voice, voicePending)
             }
-
             manager.updateAppWidget(appWidgetId, views)
         }
 
-        private fun broadcastPendingIntent(
+        private fun activityPendingIntent(
             context: Context,
-            action: String,
-            requestCode: Int
+            requestCode: Int,
+            configure: Intent.() -> Unit
         ): PendingIntent {
-            val intent = Intent(context, YunaWidgetProvider::class.java).apply {
-                this.action = action
+            val intent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                configure()
             }
-            return PendingIntent.getBroadcast(
+            return PendingIntent.getActivity(
                 context,
                 requestCode,
                 intent,
@@ -173,36 +203,28 @@ class YunaWidgetProvider : AppWidgetProvider() {
         appWidgetIds: IntArray
     ) {
         for (id in appWidgetIds) {
-            updateWidget(context, appWidgetManager, id)
+            updateWidget(context, appWidgetManager, id, appWidgetManager.getAppWidgetOptions(id))
         }
+    }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        updateWidget(context, appWidgetManager, appWidgetId, newOptions)
     }
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         when (intent.action) {
-            ACTION_TAP_YUNA -> {
-                val current = prefs.getInt(KEY_MOOD, MOOD_IDLE)
-                val nextMood = when (current) {
-                    MOOD_SLEEPY -> MOOD_HAPPY
-                    MOOD_HAPPY -> MOOD_IDLE
-                    else -> MOOD_HAPPY
-                }
-                val nextIdx = (prefs.getInt(KEY_LINE_INDEX, 0) + 1) % 3
-                prefs.edit()
-                    .putInt(KEY_MOOD, nextMood)
-                    .putInt(KEY_LINE_INDEX, nextIdx)
-                    .apply()
-                updateAll(context)
-            }
-            ACTION_TOGGLE_SLEEP -> {
-                val current = prefs.getInt(KEY_MOOD, MOOD_IDLE)
-                val nextMood = if (current == MOOD_SLEEPY) MOOD_IDLE else MOOD_SLEEPY
-                prefs.edit()
-                    .putInt(KEY_MOOD, nextMood)
-                    .apply()
-                updateAll(context)
-            }
+            Intent.ACTION_POWER_CONNECTED -> updateAll(context, chargingOverride = true)
+            Intent.ACTION_POWER_DISCONNECTED -> updateAll(context, chargingOverride = false)
+            Intent.ACTION_TIME_CHANGED,
+            Intent.ACTION_TIMEZONE_CHANGED,
+            ACTION_TAP_YUNA -> updateAll(context)
         }
     }
 }

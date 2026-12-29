@@ -168,11 +168,11 @@ enum class BlockedLockReason(val userMessage: String) {
  * or deletes anything while the device keyguard is locked.
  */
 object LockScreenGuard {
-    private val deleteRegex = Regex("\\b(delete|remove|erase|wipe|forget me|clear chat|clear history|clear all|cancel alarm|cancel reminder)\\b")
+    private val deleteRegex = Regex("\\b(delete|remove|erase|wipe|forget me|clear chat|clear history|clear all|clear reminders?|clear memory|delete memory|delete reminders?|remove reminders?|cancel alarm|cancel reminder)\\b")
     private val purchaseRegex = Regex("\\b(buy|purchase|order|checkout|pay|send money|transfer|subscribe|shop|add to cart)\\b")
     private val messageRegex = Regex("\\b(send|text|sms|email|dm|message|whatsapp|reply to|call)\\b")
     private val privateInfoRegex = Regex(
-        "\\b(my reminders?|read reminders?|list reminders?|what are my reminders?|messages?|texts?|emails?|inbox|notifications?|notes?|calendar|schedule|contacts?|passwords?|bank|balance|credit card|what do you remember|my name|my preferences?|my chats?|chat history|address|phone number)\\b"
+        "\\b(my reminders?|read reminders?|list reminders?|show reminders?|show my reminders?|what are my reminders?|messages?|texts?|emails?|inbox|notifications?|notes?|calendar|schedule|contacts?|passwords?|bank|balance|credit card|what do you remember|who am i|what is my name|whats my name|about me|my profile|my name|my preferences?|my chats?|chat history|what did i say|previous chat|outreach|leads|morning briefing|briefing|address|phone number)\\b"
     )
 
     fun classify(command: String): BlockedLockReason? {
@@ -207,6 +207,7 @@ sealed class OfflineCommand {
     data object ReadReminders : OfflineCommand()
     data class AddReminder(val message: String, val delayMinutes: Int) : OfflineCommand()
     data class Media(val action: MediaAction) : OfflineCommand()
+    data class OpenApp(val name: String) : OfflineCommand()
 }
 
 /**
@@ -220,6 +221,9 @@ object OfflineCommandRouter {
             .replace(Regex("\\s+"), " ")
             .trim()
         if (text.isBlank()) return null
+
+        // Open apps: "open google", "launch camera"
+        AppOpener.requestedName(text)?.let { return OfflineCommand.OpenApp(it) }
 
         // Time & date
         if (text.contains("what time") || text.contains("tell me the time") || text == "time" || text.contains("current time")) {
@@ -290,11 +294,21 @@ object OfflineCommandRouter {
             return OfflineCommand.ReadReminders
         }
         val remindMatch = Regex("remind me to (.+?) in (\\d+)\\s*(minute|minutes|min|mins|hour|hours|hr|hrs)").find(text)
+            ?: Regex("add (?:a )?reminder to (.+?) in (\\d+)\\s*(minute|minutes|min|mins|hour|hours|hr|hrs)").find(text)
         if (remindMatch != null) {
             val msg = remindMatch.groupValues[1].trim()
             val amount = remindMatch.groupValues[2].toIntOrNull()?.coerceIn(1, 720) ?: 10
             val mins = if (remindMatch.groupValues[3].startsWith("h")) amount * 60 else amount
             return OfflineCommand.AddReminder(message = msg, delayMinutes = mins)
+        }
+        val remindTimeFirstMatch = Regex("remind me in (\\d+)\\s*(minute|minutes|min|mins|hour|hours|hr|hrs) to (.+)").find(text)
+        if (remindTimeFirstMatch != null) {
+            val amount = remindTimeFirstMatch.groupValues[1].toIntOrNull()?.coerceIn(1, 720) ?: 10
+            val mins = if (remindTimeFirstMatch.groupValues[2].startsWith("h")) amount * 60 else amount
+            val msg = remindTimeFirstMatch.groupValues[3].trim()
+            if (msg.isNotBlank()) {
+                return OfflineCommand.AddReminder(message = msg, delayMinutes = mins)
+            }
         }
 
         // Media controls

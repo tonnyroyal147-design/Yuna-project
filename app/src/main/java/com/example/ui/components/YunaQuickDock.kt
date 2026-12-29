@@ -11,14 +11,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.BusinessCenter
 import androidx.compose.material.icons.rounded.Checkroom
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.MeetingRoom
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.NightsStay
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.SentimentSatisfiedAlt
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Stop
@@ -70,6 +75,11 @@ fun YunaQuickDock(
     onOpenMorningBriefing: () -> Unit = {},
     onOpenOutreach: () -> Unit = {},
     onOpenReminders: () -> Unit = {},
+    onOpenTools: () -> Unit = {},
+    onOpenMemory: () -> Unit = {},
+    onOpenKnowledge: () -> Unit = {},
+    onOpenSkills: () -> Unit = {},
+    onOpenIdeaLab: () -> Unit = {},
     onToggleMotionPanel: () -> Unit,
     onToggleSleep: () -> Unit,
     onPopOutClick: () -> Unit,
@@ -258,6 +268,51 @@ fun YunaQuickDock(
                             onOpenOutreach()
                         },
                         modifier = Modifier.testTag("menu_item_outreach")
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.menu_tools_hub)) },
+                        leadingIcon = { Icon(Icons.Rounded.Build, contentDescription = null) },
+                        onClick = {
+                            menuExpanded = false
+                            onOpenTools()
+                        },
+                        modifier = Modifier.testTag("menu_item_tools")
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.menu_memory_screen)) },
+                        leadingIcon = { Icon(Icons.Rounded.Psychology, contentDescription = null) },
+                        onClick = {
+                            menuExpanded = false
+                            onOpenMemory()
+                        },
+                        modifier = Modifier.testTag("menu_item_memory")
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.menu_knowledge_library)) },
+                        leadingIcon = { Icon(Icons.Rounded.AutoStories, contentDescription = null) },
+                        onClick = {
+                            menuExpanded = false
+                            onOpenKnowledge()
+                        },
+                        modifier = Modifier.testTag("menu_item_knowledge")
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.menu_skills)) },
+                        leadingIcon = { Icon(Icons.Rounded.AutoFixHigh, contentDescription = null) },
+                        onClick = {
+                            menuExpanded = false
+                            onOpenSkills()
+                        },
+                        modifier = Modifier.testTag("menu_item_skills")
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.menu_idea_lab)) },
+                        leadingIcon = { Icon(Icons.Rounded.Lightbulb, contentDescription = null) },
+                        onClick = {
+                            menuExpanded = false
+                            onOpenIdeaLab()
+                        },
+                        modifier = Modifier.testTag("menu_item_idea_lab")
                     )
                     DropdownMenuItem(
                         text = {

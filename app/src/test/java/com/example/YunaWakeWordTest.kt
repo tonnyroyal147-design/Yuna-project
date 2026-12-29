@@ -142,6 +142,9 @@ class YunaWakeWordTest {
         assertEquals(OfflineCommand.Media(MediaAction.VOLUME_UP), OfflineCommandRouter.parse("Volume up"))
         assertEquals(OfflineCommand.Media(MediaAction.VOLUME_DOWN), OfflineCommandRouter.parse("Turn it down"))
         assertEquals(OfflineCommand.Media(MediaAction.MUTE), OfflineCommandRouter.parse("Mute"))
+        assertEquals(OfflineCommand.OpenApp("google"), OfflineCommandRouter.parse("open google"))
+        assertEquals(OfflineCommand.OpenApp("camera"), OfflineCommandRouter.parse("Hey Yuna launch the camera app"))
+        assertNull(OfflineCommandRouter.parse("open games"))
         assertNull(OfflineCommandRouter.parse("Explain quantum computing"))
     }
 
@@ -205,6 +208,12 @@ class YunaWakeWordTest {
             // Reminders work offline when unlocked
             val unlockedReply = DeviceActionExecutor.executeOffline(context, OfflineCommand.ReadReminders, prefs, isLocked = false)
             assertTrue(unlockedReply.contains("Take vitamins"))
+
+            // OpenApp respects lock screen and opens fallback website when unlocked
+            val openLocked = DeviceActionExecutor.executeOffline(context, OfflineCommand.OpenApp("google"), prefs, isLocked = true)
+            assertTrue(openLocked.contains("Unlock", ignoreCase = true))
+            val openUnlocked = DeviceActionExecutor.executeOffline(context, OfflineCommand.OpenApp("google"), prefs, isLocked = false)
+            assertTrue(openUnlocked.startsWith("Opening "))
 
             Settings.Global.putInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0)
         }
