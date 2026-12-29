@@ -75,13 +75,16 @@ import com.example.model.PreparedToolDraft
 import com.example.ui.components.GeminiFallbackDialog
 import com.example.ui.components.OnlineSendConfirmDialog
 import com.example.model.VoiceProfile
+import com.example.model.YunaConnector
 import com.example.model.YunaSkill
+import com.example.ui.components.ConnectorApprovalDialog
 import com.example.ui.components.SkillApprovalDialog
 import com.example.ui.components.YunaAiModelsScreen
 import com.example.ui.components.HandsModeActions
 import com.example.ui.components.YunaHandsModeSheet
 import com.example.ui.components.YunaIdeaLabScreen
 import com.example.ui.components.YunaKnowledgeScreen
+import com.example.ui.components.YunaLiveCameraPreview
 import com.example.ui.components.YunaMemoryScreen
 import com.example.ui.components.YunaSkillsScreen
 import com.example.ui.components.YunaToolsSheet
@@ -304,6 +307,24 @@ fun YunaScreen(
     onOpenHandsMode: () -> Unit = {},
     onCloseHandsMode: () -> Unit = {},
     onToggleUse2dYuna: (Boolean) -> Unit = {},
+    onTogglePlusMenu: () -> Unit = {},
+    onStartFrontCamera: () -> Unit = {},
+    onStartBackCamera: () -> Unit = {},
+    onFlipLiveCamera: () -> Unit = {},
+    onAskAboutCamera: () -> Unit = {},
+    onStopLiveCamera: () -> Unit = {},
+    onPickPhoto: () -> Unit = {},
+    onPickAnyFile: () -> Unit = {},
+    onClearAttachment: () -> Unit = {},
+    onSaveAttachmentToKnowledge: () -> Unit = {},
+    onSaveConnector: (YunaConnector, String?, Boolean) -> Unit = { _, _, _ -> },
+    onToggleConnector: (String, Boolean) -> Unit = { _, _ -> },
+    onTestConnector: (String) -> Unit = {},
+    onRunConnectorTool: (String, String, String) -> Unit = { _, _, _ -> },
+    onDeleteConnector: (String) -> Unit = {},
+    onToggleIncludeWebConnectors: (Boolean) -> Unit = {},
+    onApproveConnectorCall: () -> Unit = {},
+    onDenyConnectorCall: () -> Unit = {},
     handsModeActions: HandsModeActions = HandsModeActions(),
     updateActions: YunaUpdateActions = YunaUpdateActions()
 ) {
@@ -448,14 +469,28 @@ fun YunaScreen(
                                     .align(Alignment.BottomStart)
                                     .padding(start = 10.dp, bottom = 14.dp)
                             )
-                            if (state.focusTimer.hasActiveSession && !state.showFocusPanel) {
-                                YunaFocusStatusPill(
-                                    timer = state.focusTimer,
-                                    onClick = onToggleFocusPanel,
+                            if (state.liveCamera.isActive || (state.focusTimer.hasActiveSession && !state.showFocusPanel)) {
+                                Column(
                                     modifier = Modifier
                                         .align(Alignment.TopStart)
-                                        .padding(start = 10.dp, top = 66.dp)
-                                )
+                                        .padding(start = 10.dp, top = 66.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (state.liveCamera.isActive) {
+                                        YunaLiveCameraPreview(
+                                            lensFacing = state.liveCamera.lensFacing,
+                                            onFlipCamera = onFlipLiveCamera,
+                                            onAskCameraView = onAskAboutCamera,
+                                            onStopCamera = onStopLiveCamera
+                                        )
+                                    }
+                                    if (state.focusTimer.hasActiveSession && !state.showFocusPanel) {
+                                        YunaFocusStatusPill(
+                                            timer = state.focusTimer,
+                                            onClick = onToggleFocusPanel
+                                        )
+                                    }
+                                }
                             }
                         }
                         YunaChatPanel(
@@ -474,6 +509,18 @@ fun YunaScreen(
                             onToggleWatchMute = onToggleWatchMute,
                             onReconnectWatch = onReconnectWatch,
                             onStopWatch = onStopWatch,
+                            onTogglePlusMenu = onTogglePlusMenu,
+                            onStartFrontCamera = onStartFrontCamera,
+                            onStartBackCamera = onStartBackCamera,
+                            onFlipLiveCamera = onFlipLiveCamera,
+                            onAskAboutCamera = onAskAboutCamera,
+                            onStopLiveCamera = onStopLiveCamera,
+                            onPickPhoto = onPickPhoto,
+                            onPickAnyFile = onPickAnyFile,
+                            onOpenKnowledge = onOpenKnowledge,
+                            onOpenTools = onOpenTools,
+                            onClearAttachment = onClearAttachment,
+                            onSaveAttachmentToKnowledge = onSaveAttachmentToKnowledge,
                             onSaveMemorySuggestion = onSaveMemorySuggestion,
                             onDismissMemorySuggestion = onDismissMemorySuggestion,
                             onLaunchGame = onLaunchGame,
@@ -583,14 +630,28 @@ fun YunaScreen(
                                     .align(Alignment.BottomStart)
                                     .padding(start = 10.dp, bottom = 10.dp)
                             )
-                            if (state.focusTimer.hasActiveSession && !state.showFocusPanel) {
-                                YunaFocusStatusPill(
-                                    timer = state.focusTimer,
-                                    onClick = onToggleFocusPanel,
+                            if (state.liveCamera.isActive || (state.focusTimer.hasActiveSession && !state.showFocusPanel)) {
+                                Column(
                                     modifier = Modifier
                                         .align(Alignment.TopStart)
-                                        .padding(start = 12.dp, top = 62.dp)
-                                )
+                                        .padding(start = 12.dp, top = 62.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (state.liveCamera.isActive) {
+                                        YunaLiveCameraPreview(
+                                            lensFacing = state.liveCamera.lensFacing,
+                                            onFlipCamera = onFlipLiveCamera,
+                                            onAskCameraView = onAskAboutCamera,
+                                            onStopCamera = onStopLiveCamera
+                                        )
+                                    }
+                                    if (state.focusTimer.hasActiveSession && !state.showFocusPanel) {
+                                        YunaFocusStatusPill(
+                                            timer = state.focusTimer,
+                                            onClick = onToggleFocusPanel
+                                        )
+                                    }
+                                }
                             }
                         }
 
@@ -612,6 +673,18 @@ fun YunaScreen(
                             onToggleWatchMute = onToggleWatchMute,
                             onReconnectWatch = onReconnectWatch,
                             onStopWatch = onStopWatch,
+                            onTogglePlusMenu = onTogglePlusMenu,
+                            onStartFrontCamera = onStartFrontCamera,
+                            onStartBackCamera = onStartBackCamera,
+                            onFlipLiveCamera = onFlipLiveCamera,
+                            onAskAboutCamera = onAskAboutCamera,
+                            onStopLiveCamera = onStopLiveCamera,
+                            onPickPhoto = onPickPhoto,
+                            onPickAnyFile = onPickAnyFile,
+                            onOpenKnowledge = onOpenKnowledge,
+                            onOpenTools = onOpenTools,
+                            onClearAttachment = onClearAttachment,
+                            onSaveAttachmentToKnowledge = onSaveAttachmentToKnowledge,
                             onSaveMemorySuggestion = onSaveMemorySuggestion,
                             onDismissMemorySuggestion = onDismissMemorySuggestion,
                             onLaunchGame = onLaunchGame,
@@ -930,6 +1003,15 @@ fun YunaScreen(
             googleWorkspace = state.googleWorkspace,
             isPrivateOrOffline = state.aiModels.privateModeEnabled ||
                 state.aiModels.brainMode == AiBrainMode.OFFLINE,
+            connectors = state.connectors,
+            busyConnectorId = state.connectorsBusyId,
+            includeWebConnectorsInSearch = state.includeWebConnectorsInSearch,
+            onSaveConnector = onSaveConnector,
+            onToggleConnector = onToggleConnector,
+            onTestConnector = onTestConnector,
+            onRunConnectorTool = onRunConnectorTool,
+            onDeleteConnector = onDeleteConnector,
+            onToggleIncludeWebConnectors = onToggleIncludeWebConnectors,
             onCreateCalendarEvent = onCreateCalendarEvent,
             onOpenApp = onOpenAppTool,
             onNavigate = onNavigateTool,
@@ -993,6 +1075,14 @@ fun YunaScreen(
             proposal = proposal,
             onApproveSave = onApprovePendingSkill,
             onReject = onRejectPendingSkill
+        )
+    }
+
+    state.pendingConnectorCall?.let { prompt ->
+        ConnectorApprovalDialog(
+            prompt = prompt,
+            onAllow = onApproveConnectorCall,
+            onDeny = onDenyConnectorCall
         )
     }
 

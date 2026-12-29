@@ -38,22 +38,32 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.ScreenShare
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.StopCircle
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -87,10 +97,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import com.example.R
 import com.example.game.YunaGameType
 import com.example.model.AiResponseState
+import com.example.model.AttachmentKind
+import com.example.model.CameraLensFacing
 import com.example.model.ChatMessage
 import com.example.model.MemoryKind
 import com.example.model.MemorySuggestion
 import com.example.model.MessageSender
+import com.example.model.PendingAttachmentUi
 import com.example.model.WatchConnectionStatus
 import com.example.model.WatchWithMeState
 import com.example.model.YunaMode
@@ -114,6 +127,18 @@ fun YunaChatPanel(
     onToggleWatchMute: () -> Unit = {},
     onReconnectWatch: () -> Unit = {},
     onStopWatch: () -> Unit = {},
+    onTogglePlusMenu: () -> Unit = {},
+    onStartFrontCamera: () -> Unit = {},
+    onStartBackCamera: () -> Unit = {},
+    onFlipLiveCamera: () -> Unit = {},
+    onAskAboutCamera: () -> Unit = {},
+    onStopLiveCamera: () -> Unit = {},
+    onPickPhoto: () -> Unit = {},
+    onPickAnyFile: () -> Unit = {},
+    onOpenKnowledge: () -> Unit = {},
+    onOpenTools: () -> Unit = {},
+    onClearAttachment: () -> Unit = {},
+    onSaveAttachmentToKnowledge: () -> Unit = {},
     onSaveMemorySuggestion: (String) -> Unit,
     onDismissMemorySuggestion: (String) -> Unit,
     onLaunchGame: (YunaGameType) -> Unit,
@@ -218,6 +243,18 @@ fun YunaChatPanel(
                     hasFrame = state.hasScreenFrame,
                     onAskTips = onAskAboutScreen,
                     onStop = onStopScreenShare,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                )
+            }
+
+            // Active Live Camera Indicator Bar (front or back cam)
+            AnimatedVisibility(visible = state.liveCamera.isActive) {
+                LiveCameraBanner(
+                    lensFacing = state.liveCamera.lensFacing,
+                    hasFrame = state.liveCamera.hasFrame,
+                    onFlipCamera = onFlipLiveCamera,
+                    onAskView = onAskAboutCamera,
+                    onStop = onStopLiveCamera,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
                 )
             }
@@ -387,14 +424,73 @@ fun YunaChatPanel(
                 }
             }
 
-            // Input & Screen Share Row (Mic lives cleanly in the right-side quick dock — no duplicate icon)
+            // Expandable "+" Tray on the text bar (Live front/back cam, photo, all files, screen, tools)
+            AnimatedVisibility(visible = state.showPlusMenu) {
+                ChatPlusMenuTray(
+                    liveCameraActive = state.liveCamera.isActive,
+                    liveCameraLens = state.liveCamera.lensFacing,
+                    isSharingScreen = state.isSharingScreen,
+                    activeConnectorsCount = state.connectors.count { it.isEnabled },
+                    onStartFrontCamera = onStartFrontCamera,
+                    onStartBackCamera = onStartBackCamera,
+                    onPickPhoto = onPickPhoto,
+                    onPickAnyFile = onPickAnyFile,
+                    onScreenShare = if (state.isSharingScreen) onStopScreenShare else onScreenShareClick,
+                    onWatchWithMe = onStartWatchWithMe,
+                    onOpenKnowledge = onOpenKnowledge,
+                    onOpenTools = onOpenTools,
+                    onDismiss = onTogglePlusMenu,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+
+            // Pending file or photo attachment chip above the text bar
+            AnimatedVisibility(visible = state.pendingAttachment != null) {
+                state.pendingAttachment?.let { att ->
+                    PendingAttachmentChip(
+                        attachment = att,
+                        onSaveToKnowledge = onSaveAttachmentToKnowledge,
+                        onClear = onClearAttachment,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            // Input Row: [+] [Screen Share] [Text Input] [Send]
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
             ) {
+                IconButton(
+                    onClick = onTogglePlusMenu,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(
+                            if (state.showPlusMenu || state.liveCamera.isActive || state.pendingAttachment != null) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            }
+                        )
+                        .testTag("chat_plus_button")
+                ) {
+                    Icon(
+                        imageVector = if (state.showPlusMenu) Icons.Rounded.Close else Icons.Rounded.Add,
+                        contentDescription = stringResource(
+                            if (state.showPlusMenu) R.string.plus_menu_close_cd else R.string.plus_menu_open_cd
+                        ),
+                        tint = if (state.showPlusMenu) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
                 // Cute Screen Share button
                 IconButton(
                     onClick = if (state.isSharingScreen) onStopScreenShare else onScreenShareClick,
@@ -407,7 +503,7 @@ fun YunaChatPanel(
                 ) {
                     YunaScreenShareIcon(
                         active = state.isSharingScreen,
-                        iconSize = 24.dp,
+                        iconSize = 22.dp,
                         tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
@@ -443,7 +539,7 @@ fun YunaChatPanel(
                     textStyle = MaterialTheme.typography.bodyMedium,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = {
-                        if (draft.isNotBlank()) {
+                        if (draft.isNotBlank() || state.pendingAttachment != null) {
                             onSendMessage(draft)
                             draft = ""
                         }
@@ -454,10 +550,11 @@ fun YunaChatPanel(
                 )
 
                 // Send button
-                val canSend = draft.isNotBlank() && state.aiState !is AiResponseState.Thinking
+                val canSend = (draft.isNotBlank() || state.pendingAttachment != null) &&
+                    state.aiState !is AiResponseState.Thinking
                 IconButton(
                     onClick = {
-                        if (draft.isNotBlank()) {
+                        if (draft.isNotBlank() || state.pendingAttachment != null) {
                             onSendMessage(draft)
                             draft = ""
                         }
@@ -724,22 +821,31 @@ private fun ChatBubble(message: ChatMessage) {
             horizontalAlignment = if (isUser) Alignment.End else Alignment.Start,
             modifier = Modifier.widthIn(max = 290.dp)
         ) {
-            if (message.hasScreenAttachment) {
+            if (message.hasScreenAttachment || !message.attachmentLabel.isNullOrBlank()) {
+                val badgeText = message.attachmentLabel ?: "Screen shared"
+                val badgeIcon = when {
+                    badgeText.contains("cam", ignoreCase = true) -> Icons.Rounded.PhotoCamera
+                    badgeText.startsWith("Photo", ignoreCase = true) -> Icons.Rounded.Image
+                    badgeText.startsWith("File", ignoreCase = true) -> Icons.Rounded.AttachFile
+                    else -> Icons.Rounded.ScreenShare
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.padding(bottom = 3.dp, end = 6.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.ScreenShare,
+                        imageVector = badgeIcon,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.tertiary,
                         modifier = Modifier.size(13.dp)
                     )
                     Text(
-                        text = "Screen shared",
+                        text = badgeText,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.tertiary
+                        color = MaterialTheme.colorScheme.tertiary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -913,3 +1019,395 @@ private fun MemoryReviewBanner(
         }
     }
 }
+
+@Composable
+private fun LiveCameraBanner(
+    lensFacing: CameraLensFacing,
+    hasFrame: Boolean,
+    onFlipCamera: () -> Unit,
+    onAskView: () -> Unit,
+    onStop: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val extras = LocalYunaColors.current
+    val pulse = rememberInfiniteTransition(label = "cam_pulse")
+    val dotAlpha by pulse.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse),
+        label = "cam_dot"
+    )
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = extras.pinkPill.copy(alpha = 0.85f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("live_camera_banner")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .alpha(dotAlpha)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary)
+            )
+            Text(
+                text = stringResource(
+                    if (lensFacing == CameraLensFacing.FRONT) R.string.live_cam_front_label else R.string.live_cam_back_label
+                ),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(
+                onClick = onFlipCamera,
+                modifier = Modifier.testTag("live_camera_flip_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Cameraswitch,
+                    contentDescription = stringResource(R.string.live_cam_flip),
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            if (hasFrame) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(onClick = onAskView)
+                        .testTag("live_camera_ask_button")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Look",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+            TextButton(
+                onClick = onStop,
+                modifier = Modifier.testTag("live_camera_stop_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.StopCircle,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = stringResource(R.string.notif_action_stop),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatPlusMenuTray(
+    liveCameraActive: Boolean,
+    liveCameraLens: CameraLensFacing,
+    isSharingScreen: Boolean,
+    activeConnectorsCount: Int,
+    onStartFrontCamera: () -> Unit,
+    onStartBackCamera: () -> Unit,
+    onPickPhoto: () -> Unit,
+    onPickAnyFile: () -> Unit,
+    onScreenShare: () -> Unit,
+    onWatchWithMe: () -> Unit,
+    onOpenKnowledge: () -> Unit,
+    onOpenTools: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val extras = LocalYunaColors.current
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        tonalElevation = 4.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("chat_plus_menu")
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(R.string.plus_menu_title),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("plus_menu_close_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.plus_menu_close_cd),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+            ) {
+                PlusActionTile(
+                    icon = Icons.Rounded.Face,
+                    title = stringResource(R.string.plus_action_front_cam),
+                    subtitle = stringResource(R.string.plus_action_front_cam_sub),
+                    containerColor = if (liveCameraActive && liveCameraLens == CameraLensFacing.FRONT) {
+                        extras.pinkPill
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    },
+                    onClick = onStartFrontCamera,
+                    tag = "plus_front_camera"
+                )
+                PlusActionTile(
+                    icon = Icons.Rounded.PhotoCamera,
+                    title = stringResource(R.string.plus_action_back_cam),
+                    subtitle = stringResource(R.string.plus_action_back_cam_sub),
+                    containerColor = if (liveCameraActive && liveCameraLens == CameraLensFacing.BACK) {
+                        extras.pinkPill
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    },
+                    onClick = onStartBackCamera,
+                    tag = "plus_back_camera"
+                )
+                PlusActionTile(
+                    icon = Icons.Rounded.Image,
+                    title = stringResource(R.string.plus_action_photo),
+                    subtitle = stringResource(R.string.plus_action_photo_sub),
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    onClick = onPickPhoto,
+                    tag = "plus_pick_photo"
+                )
+                PlusActionTile(
+                    icon = Icons.Rounded.AttachFile,
+                    title = stringResource(R.string.plus_action_all_files),
+                    subtitle = stringResource(R.string.plus_action_all_files_sub),
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    onClick = onPickAnyFile,
+                    tag = "plus_pick_file"
+                )
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+            ) {
+                PlusActionTile(
+                    icon = Icons.Rounded.ScreenShare,
+                    title = stringResource(R.string.plus_action_screen_share),
+                    subtitle = stringResource(R.string.plus_action_screen_share_sub),
+                    containerColor = if (isSharingScreen) extras.mintPill else MaterialTheme.colorScheme.surface,
+                    onClick = onScreenShare,
+                    tag = "plus_screen_share"
+                )
+                PlusActionTile(
+                    icon = Icons.Rounded.Visibility,
+                    title = stringResource(R.string.plus_action_watch_with_me),
+                    subtitle = stringResource(R.string.plus_action_watch_with_me_sub),
+                    containerColor = extras.mintPill.copy(alpha = 0.72f),
+                    onClick = onWatchWithMe,
+                    tag = "plus_watch_with_me"
+                )
+                PlusActionTile(
+                    icon = Icons.Rounded.MenuBook,
+                    title = stringResource(R.string.plus_action_knowledge),
+                    subtitle = stringResource(R.string.plus_action_knowledge_sub),
+                    containerColor = extras.lavenderPill.copy(alpha = 0.72f),
+                    onClick = onOpenKnowledge,
+                    tag = "plus_knowledge"
+                )
+                PlusActionTile(
+                    icon = Icons.Rounded.Extension,
+                    title = stringResource(R.string.plus_action_connectors),
+                    subtitle = if (activeConnectorsCount > 0) {
+                        "$activeConnectorsCount active"
+                    } else {
+                        stringResource(R.string.plus_action_connectors_sub)
+                    },
+                    containerColor = if (activeConnectorsCount > 0) extras.lavenderPill else MaterialTheme.colorScheme.surface,
+                    onClick = onOpenTools,
+                    tag = "plus_connectors"
+                )
+                PlusActionTile(
+                    icon = Icons.Rounded.Build,
+                    title = stringResource(R.string.plus_action_tools),
+                    subtitle = stringResource(R.string.plus_action_tools_sub),
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    onClick = onOpenTools,
+                    tag = "plus_tools"
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlusActionTile(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    containerColor: Color,
+    onClick: () -> Unit,
+    tag: String
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = containerColor,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .width(108.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .testTag(tag)
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun PendingAttachmentChip(
+    attachment: PendingAttachmentUi,
+    onSaveToKnowledge: () -> Unit,
+    onClear: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val extras = LocalYunaColors.current
+    val icon = when (attachment.kind) {
+        AttachmentKind.IMAGE -> Icons.Rounded.Image
+        AttachmentKind.MEDIA -> Icons.Rounded.Videocam
+        else -> Icons.Rounded.AttachFile
+    }
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = extras.lavenderPill.copy(alpha = 0.72f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("pending_attachment_chip")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = attachment.fileName,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = attachment.summary,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (attachment.canSaveToKnowledge) {
+                TextButton(
+                    onClick = onSaveToKnowledge,
+                    modifier = Modifier.testTag("save_attachment_knowledge_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.attachment_save_knowledge),
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+            IconButton(
+                onClick = onClear,
+                modifier = Modifier.testTag("clear_attachment_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(R.string.attachment_clear_cd),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+

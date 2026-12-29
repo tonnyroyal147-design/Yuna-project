@@ -120,10 +120,41 @@ data class ChatMessage(
     val text: String,
     val timestampMs: Long = System.currentTimeMillis(),
     val hasScreenAttachment: Boolean = false,
+    val attachmentLabel: String? = null,
     val isError: Boolean = false,
     val showsGameCards: Boolean = false,
     val modelLabel: String? = null,
     val sourceFiles: List<String> = emptyList()
+)
+
+enum class CameraLensFacing {
+    FRONT,
+    BACK
+}
+
+data class LiveCameraState(
+    val isActive: Boolean = false,
+    val lensFacing: CameraLensFacing = CameraLensFacing.FRONT,
+    val hasFrame: Boolean = false
+)
+
+enum class AttachmentKind {
+    IMAGE,
+    DOCUMENT,
+    CODE_TEXT,
+    ARCHIVE,
+    MEDIA,
+    BINARY
+}
+
+data class PendingAttachmentUi(
+    val id: String,
+    val fileName: String,
+    val mimeType: String,
+    val sizeBytes: Long,
+    val kind: AttachmentKind,
+    val summary: String,
+    val canSaveToKnowledge: Boolean
 )
 
 data class YunaMemory(
@@ -384,6 +415,9 @@ data class YunaUiState(
     val hasScreenFrame: Boolean = false,
     val isLookingAtScreen: Boolean = false,
     val watchWithMe: WatchWithMeState = WatchWithMeState(),
+    val liveCamera: LiveCameraState = LiveCameraState(),
+    val pendingAttachment: PendingAttachmentUi? = null,
+    val showPlusMenu: Boolean = false,
     val isFloatingOverlayActive: Boolean = false,
     val isFloatingOverlayHidden: Boolean = false,
     val calmModeEnabled: Boolean = false,
@@ -431,6 +465,10 @@ data class YunaUiState(
     val actionLog: List<ActionLogEntry> = emptyList(),
     val webSearch: WebSearchState = WebSearchState(),
     val googleWorkspace: GoogleWorkspaceStatus = GoogleWorkspaceStatus(),
+    val connectors: List<YunaConnector> = emptyList(),
+    val includeWebConnectorsInSearch: Boolean = true,
+    val pendingConnectorCall: PendingConnectorCallPrompt? = null,
+    val connectorsBusyId: String? = null,
     val showToolsSheet: Boolean = false,
     val showMemoryScreen: Boolean = false,
     val showKnowledgeScreen: Boolean = false,

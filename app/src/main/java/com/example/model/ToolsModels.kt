@@ -21,7 +21,8 @@ enum class ActionLogCategory(val label: String) {
     WATCH("Watch"),
     HANDS("Hands"),
     SKILL("Skill"),
-    IDEA_LAB("Idea Lab")
+    IDEA_LAB("Idea Lab"),
+    CONNECTOR("Connector")
 }
 
 data class ActionLogEntry(
@@ -72,7 +73,8 @@ object ActionLogSanitizer {
 data class WebSearchResult(
     val title: String,
     val snippet: String,
-    val url: String
+    val url: String,
+    val sourceLabel: String = "Web"
 )
 
 data class WebSearchState(

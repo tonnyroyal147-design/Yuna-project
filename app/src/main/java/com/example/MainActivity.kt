@@ -18,6 +18,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.Composable
@@ -32,6 +33,7 @@ import com.example.game.YunaGameType
 import com.example.knowledge.KnowledgeChunkHit
 import com.example.model.AiBrainMode
 import com.example.model.AiProvider
+import com.example.model.CameraLensFacing
 import com.example.model.DailyMood
 import com.example.model.FocusPhase
 import com.example.model.OutreachEmailDraft
@@ -40,6 +42,7 @@ import com.example.model.PreparedToolDraft
 import com.example.model.VoiceProfile
 import com.example.model.YunaAccessory
 import com.example.model.YunaAnimationSet
+import com.example.model.YunaConnector
 import com.example.model.YunaExpression
 import com.example.model.YunaMode
 import com.example.model.YunaMotion
@@ -256,6 +259,24 @@ private class YunaUiActions(
     val onOpenHandsMode: () -> Unit,
     val onCloseHandsMode: () -> Unit,
     val onToggleUse2dYuna: (Boolean) -> Unit,
+    val onTogglePlusMenu: () -> Unit,
+    val onStartFrontCamera: () -> Unit,
+    val onStartBackCamera: () -> Unit,
+    val onFlipLiveCamera: () -> Unit,
+    val onAskAboutCamera: () -> Unit,
+    val onStopLiveCamera: () -> Unit,
+    val onPickPhoto: () -> Unit,
+    val onPickAnyFile: () -> Unit,
+    val onClearAttachment: () -> Unit,
+    val onSaveAttachmentToKnowledge: () -> Unit,
+    val onSaveConnector: (YunaConnector, String?, Boolean) -> Unit,
+    val onToggleConnector: (String, Boolean) -> Unit,
+    val onTestConnector: (String) -> Unit,
+    val onRunConnectorTool: (String, String, String) -> Unit,
+    val onDeleteConnector: (String) -> Unit,
+    val onToggleIncludeWebConnectors: (Boolean) -> Unit,
+    val onApproveConnectorCall: () -> Unit,
+    val onDenyConnectorCall: () -> Unit,
     val handsModeActions: HandsModeActions,
     val updateActions: YunaUpdateActions
 )
@@ -264,6 +285,7 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: YunaViewModel by viewModels()
     private var pendingScreenShareRequest = false
+    private var pendingCameraLensFacing: CameraLensFacing = CameraLensFacing.FRONT
 
     private val micPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -405,6 +427,28 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) viewModel.importSkillFileForApproval(uri)
+    }
+
+    private val cameraPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.startLiveCamera(pendingCameraLensFacing)
+        } else {
+            viewModel.showSnack(getString(R.string.camera_permission_denied))
+        }
+    }
+
+    private val photoPickerLauncher = registerForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) viewModel.attachFileFromUri(uri)
+    }
+
+    private val anyFilePickerLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.attachFileFromUri(uri)
     }
 
     private val wakeWordNotifLauncher = registerForActivityResult(
@@ -687,6 +731,24 @@ class MainActivity : ComponentActivity() {
             onOpenHandsMode = a.onOpenHandsMode,
             onCloseHandsMode = a.onCloseHandsMode,
             onToggleUse2dYuna = a.onToggleUse2dYuna,
+            onTogglePlusMenu = a.onTogglePlusMenu,
+            onStartFrontCamera = a.onStartFrontCamera,
+            onStartBackCamera = a.onStartBackCamera,
+            onFlipLiveCamera = a.onFlipLiveCamera,
+            onAskAboutCamera = a.onAskAboutCamera,
+            onStopLiveCamera = a.onStopLiveCamera,
+            onPickPhoto = a.onPickPhoto,
+            onPickAnyFile = a.onPickAnyFile,
+            onClearAttachment = a.onClearAttachment,
+            onSaveAttachmentToKnowledge = a.onSaveAttachmentToKnowledge,
+            onSaveConnector = a.onSaveConnector,
+            onToggleConnector = a.onToggleConnector,
+            onTestConnector = a.onTestConnector,
+            onRunConnectorTool = a.onRunConnectorTool,
+            onDeleteConnector = a.onDeleteConnector,
+            onToggleIncludeWebConnectors = a.onToggleIncludeWebConnectors,
+            onApproveConnectorCall = a.onApproveConnectorCall,
+            onDenyConnectorCall = a.onDenyConnectorCall,
             handsModeActions = a.handsModeActions,
             updateActions = a.updateActions
         )
@@ -869,7 +931,7 @@ class MainActivity : ComponentActivity() {
         onOpenKnowledge = { viewModel.setKnowledgeScreenVisible(true) },
         onCloseKnowledge = { viewModel.setKnowledgeScreenVisible(false) },
         onImportKnowledgeDocument = {
-            knowledgeImportLauncher.launch(arrayOf("text/plain", "text/markdown", "application/pdf"))
+            knowledgeImportLauncher.launch(arrayOf("*/*"))
         },
         onSearchKnowledgeChunks = viewModel::searchKnowledgeChunks,
         onDeleteKnowledgeDocument = viewModel::deleteKnowledgeDocument,
@@ -891,6 +953,32 @@ class MainActivity : ComponentActivity() {
         onOpenHandsMode = { viewModel.setHandsModeSheetVisible(true) },
         onCloseHandsMode = { viewModel.setHandsModeSheetVisible(false) },
         onToggleUse2dYuna = viewModel::setUse2dYuna,
+        onTogglePlusMenu = viewModel::togglePlusMenu,
+        onStartFrontCamera = { requestLiveCameraWithExplanation(CameraLensFacing.FRONT) },
+        onStartBackCamera = { requestLiveCameraWithExplanation(CameraLensFacing.BACK) },
+        onFlipLiveCamera = viewModel::flipLiveCamera,
+        onAskAboutCamera = viewModel::askAboutLiveCamera,
+        onStopLiveCamera = viewModel::stopLiveCamera,
+        onPickPhoto = {
+            viewModel.setPlusMenuVisible(false)
+            photoPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            )
+        },
+        onPickAnyFile = {
+            viewModel.setPlusMenuVisible(false)
+            anyFilePickerLauncher.launch(arrayOf("*/*"))
+        },
+        onClearAttachment = viewModel::clearPendingAttachment,
+        onSaveAttachmentToKnowledge = viewModel::savePendingAttachmentToKnowledge,
+        onSaveConnector = viewModel::saveConnector,
+        onToggleConnector = viewModel::toggleConnector,
+        onTestConnector = viewModel::testConnector,
+        onRunConnectorTool = viewModel::runConnectorToolManual,
+        onDeleteConnector = viewModel::deleteConnector,
+        onToggleIncludeWebConnectors = viewModel::setIncludeWebConnectorsInSearch,
+        onApproveConnectorCall = viewModel::approvePendingConnectorCall,
+        onDenyConnectorCall = viewModel::denyPendingConnectorCall,
         handsModeActions = HandsModeActions(
             onToggleEnabled = viewModel::setHandsModeEnabled,
             onAddAllowedPackage = viewModel::addHandsAllowedPackage,
@@ -965,6 +1053,27 @@ class MainActivity : ComponentActivity() {
         } else {
             viewModel.setWakeWordEnabled(false)
         }
+    }
+
+    private fun requestLiveCameraWithExplanation(lens: CameraLensFacing) {
+        viewModel.setPlusMenuVisible(false)
+        val hasCamera = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasCamera) {
+            viewModel.startLiveCamera(lens)
+            return
+        }
+        pendingCameraLensFacing = lens
+        android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.camera_permission_explain_title)
+            .setMessage(R.string.camera_permission_explain_body)
+            .setPositiveButton(R.string.permission_allow) { _, _ ->
+                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            }
+            .setNegativeButton(R.string.permission_not_now, null)
+            .show()
     }
 
     private fun requestVoiceMicWithExplanation() {

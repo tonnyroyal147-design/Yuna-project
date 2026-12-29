@@ -61,12 +61,13 @@ import com.example.model.ActionLogEntry
 import com.example.model.GoogleWorkspaceStatus
 import com.example.model.PreparedToolDraft
 import com.example.model.WebSearchState
+import com.example.model.YunaConnector
 
 /**
- * Stage 6: Tools sheet with 3 tabs:
- * - Tools (Calendar draft, Open app, Navigation, Prepare Call/Email/SMS, read-only Google Workspace status)
- * - Search (Keyless web search with real source URLs; disabled in Private/Offline mode)
- * - Log ("What I did" action log with clear confirmation)
+ * Stage 6+: Tools sheet with 3 tabs:
+ * - Tools (Connectors hub, Calendar draft, Open app, Navigation, Prepare Call/Email/SMS, read-only Google Workspace status)
+ * - Web (Keyless web search + enabled Web & MCP Connectors with real source URLs; disabled in Private/Offline mode)
+ * - What I did (action log with clear confirmation)
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -75,6 +76,15 @@ fun YunaToolsSheet(
     webSearch: WebSearchState,
     googleWorkspace: GoogleWorkspaceStatus,
     isPrivateOrOffline: Boolean,
+    connectors: List<YunaConnector> = emptyList(),
+    busyConnectorId: String? = null,
+    includeWebConnectorsInSearch: Boolean = true,
+    onSaveConnector: (YunaConnector, String?, Boolean) -> Unit = { _, _, _ -> },
+    onToggleConnector: (String, Boolean) -> Unit = { _, _ -> },
+    onTestConnector: (String) -> Unit = {},
+    onRunConnectorTool: (String, String, String) -> Unit = { _, _, _ -> },
+    onDeleteConnector: (String) -> Unit = {},
+    onToggleIncludeWebConnectors: (Boolean) -> Unit = {},
     onCreateCalendarEvent: (PreparedToolDraft.CalendarEvent) -> Unit,
     onOpenApp: (String) -> Unit,
     onNavigate: (String) -> Unit,
@@ -140,6 +150,14 @@ fun YunaToolsSheet(
             ) {
                 when (selectedTab) {
                     0 -> ToolsActionsTab(
+                        connectors = connectors,
+                        busyConnectorId = busyConnectorId,
+                        isPrivateOrOffline = isPrivateOrOffline,
+                        onSaveConnector = onSaveConnector,
+                        onToggleConnector = onToggleConnector,
+                        onTestConnector = onTestConnector,
+                        onRunConnectorTool = onRunConnectorTool,
+                        onDeleteConnector = onDeleteConnector,
                         googleWorkspace = googleWorkspace,
                         onCreateCalendarEvent = onCreateCalendarEvent,
                         onOpenApp = onOpenApp,
@@ -150,7 +168,12 @@ fun YunaToolsSheet(
                     )
                     1 -> ToolsWebSearchTab(
                         webSearch = webSearch,
+                        connectors = connectors,
+                        includeWebConnectors = includeWebConnectorsInSearch,
                         isPrivateOrOffline = isPrivateOrOffline,
+                        onToggleIncludeWebConnectors = onToggleIncludeWebConnectors,
+                        onSaveConnector = onSaveConnector,
+                        onToggleConnector = onToggleConnector,
                         onWebSearch = onWebSearch,
                         onOpenSourceUrl = onOpenSourceUrl
                     )
@@ -190,6 +213,14 @@ fun YunaToolsSheet(
 
 @Composable
 private fun ToolsActionsTab(
+    connectors: List<YunaConnector>,
+    busyConnectorId: String?,
+    isPrivateOrOffline: Boolean,
+    onSaveConnector: (YunaConnector, String?, Boolean) -> Unit,
+    onToggleConnector: (String, Boolean) -> Unit,
+    onTestConnector: (String) -> Unit,
+    onRunConnectorTool: (String, String, String) -> Unit,
+    onDeleteConnector: (String) -> Unit,
     googleWorkspace: GoogleWorkspaceStatus,
     onCreateCalendarEvent: (PreparedToolDraft.CalendarEvent) -> Unit,
     onOpenApp: (String) -> Unit,
@@ -206,6 +237,18 @@ private fun ToolsActionsTab(
     var smsBody by remember { mutableStateOf("") }
     var emailTo by remember { mutableStateOf("") }
     var emailSubject by remember { mutableStateOf("") }
+
+    // Claude-style External Connectors (Remote MCP, Web Endpoints, HTTPS APIs)
+    ConnectorsManagerSection(
+        connectors = connectors,
+        busyConnectorId = busyConnectorId,
+        isPrivateOrOffline = isPrivateOrOffline,
+        onSaveConnector = onSaveConnector,
+        onToggleConnector = onToggleConnector,
+        onTestConnector = onTestConnector,
+        onRunConnectorTool = onRunConnectorTool,
+        onDeleteConnector = onDeleteConnector
+    )
 
     // Google Calendar & Drive read-only status card (honest, zero fake sign-in)
     Surface(
@@ -416,11 +459,25 @@ private fun ToolsActionsTab(
 @Composable
 private fun ToolsWebSearchTab(
     webSearch: WebSearchState,
+    connectors: List<YunaConnector>,
+    includeWebConnectors: Boolean,
     isPrivateOrOffline: Boolean,
+    onToggleIncludeWebConnectors: (Boolean) -> Unit,
+    onSaveConnector: (YunaConnector, String?, Boolean) -> Unit,
+    onToggleConnector: (String, Boolean) -> Unit,
     onWebSearch: (String) -> Unit,
     onOpenSourceUrl: (String) -> Unit
 ) {
     var query by remember(webSearch.query) { mutableStateOf(webSearch.query) }
+
+    WebConnectorsStrip(
+        connectors = connectors,
+        includeWebConnectors = includeWebConnectors,
+        isPrivateOrOffline = isPrivateOrOffline,
+        onToggleIncludeWebConnectors = onToggleIncludeWebConnectors,
+        onSaveConnector = onSaveConnector,
+        onToggleConnector = onToggleConnector
+    )
 
     if (isPrivateOrOffline) {
         Surface(
@@ -494,6 +551,20 @@ private fun ToolsWebSearchTab(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
+                    if (res.sourceLabel != "Web") {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.padding(end = 6.dp)
+                        ) {
+                            Text(
+                                text = res.sourceLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                     Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Open source", modifier = Modifier.size(16.dp))
                 }
                 Text(

@@ -57,8 +57,15 @@ object KnowledgeDocumentImporter {
                     extractPdfViaOnDeviceOcr(context, uri)
                 }
             } else {
-                resolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                    ?: error("Couldn't read text from file.")
+                val universal = UniversalFileReader.readFromUri(context, uri).getOrNull()
+                val uniText = universal?.extractedText
+                universal?.bitmap?.let { bmp -> if (!bmp.isRecycled) bmp.recycle() }
+                if (!uniText.isNullOrBlank()) {
+                    uniText
+                } else {
+                    resolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                        ?: error("Couldn't read text from file.")
+                }
             }
 
             require(extractedText.isNotBlank()) { "No readable text found in \"$displayName\"." }

@@ -16,6 +16,8 @@ import com.example.model.AiModelsState
 import com.example.model.AiProvider
 import com.example.model.AiProviderConfig
 import com.example.model.ChatMessage
+import com.example.model.ConnectorKind
+import com.example.model.ConnectorToolSchema
 import com.example.model.DailyMood
 import com.example.model.DailyTask
 import com.example.model.GameStats
@@ -33,6 +35,7 @@ import com.example.model.YunaReminder
 import com.example.model.ImportedPiperVoice
 import com.example.model.VoicePresets
 import com.example.model.VoiceSettingsState
+import com.example.model.YunaConnector
 import com.example.model.YunaRoom
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -89,7 +92,9 @@ data class YunaStoredData(
     val handsModeEnabled: Boolean = false,
     val handsAllowedPackages: Set<String> = emptySet(),
     val savedVrmFileName: String = "",
-    val prefer2dYuna: Boolean = false
+    val prefer2dYuna: Boolean = false,
+    val connectors: List<YunaConnector> = emptyList(),
+    val includeWebConnectorsInSearch: Boolean = true
 )
 
 class YunaPreferencesRepository(private val context: Context) {
@@ -144,6 +149,8 @@ class YunaPreferencesRepository(private val context: Context) {
         val HANDS_ALLOWED_PACKAGES = stringPreferencesKey("hands_allowed_packages_json")
         val SAVED_VRM_FILE_NAME = stringPreferencesKey("saved_vrm_file_name")
         val PREFER_2D_YUNA = booleanPreferencesKey("prefer_2d_yuna")
+        val CONNECTORS_META = stringPreferencesKey("connectors_meta_json")
+        val INCLUDE_WEB_CONNECTORS = booleanPreferencesKey("include_web_connectors_in_search")
     }
 
     val storedData: Flow<YunaStoredData> = context.yunaDataStore.data.map { prefs ->
@@ -198,7 +205,9 @@ class YunaPreferencesRepository(private val context: Context) {
             handsModeEnabled = prefs[Keys.HANDS_MODE_ENABLED] ?: false,
             handsAllowedPackages = decodeStringSet(prefs[Keys.HANDS_ALLOWED_PACKAGES].orEmpty()),
             savedVrmFileName = prefs[Keys.SAVED_VRM_FILE_NAME].orEmpty(),
-            prefer2dYuna = prefs[Keys.PREFER_2D_YUNA] ?: false
+            prefer2dYuna = prefs[Keys.PREFER_2D_YUNA] ?: false,
+            connectors = decodeConnectors(prefs[Keys.CONNECTORS_META].orEmpty()),
+            includeWebConnectorsInSearch = prefs[Keys.INCLUDE_WEB_CONNECTORS] ?: true
         )
     }
 
@@ -211,6 +220,18 @@ class YunaPreferencesRepository(private val context: Context) {
     suspend fun saveActionLog(entries: List<ActionLogEntry>) {
         context.yunaDataStore.edit { prefs ->
             prefs[Keys.ACTION_LOG] = encodeActionLog(entries.take(100))
+        }
+    }
+
+    suspend fun saveConnectors(connectors: List<YunaConnector>) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.CONNECTORS_META] = encodeConnectors(connectors.take(24))
+        }
+    }
+
+    suspend fun saveIncludeWebConnectors(enabled: Boolean) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.INCLUDE_WEB_CONNECTORS] = enabled
         }
     }
 
@@ -975,6 +996,90 @@ class YunaPreferencesRepository(private val context: Context) {
                             )
                         )
                     }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeConnectors(connectors: List<YunaConnector>): String {
+        val arr = JSONArray()
+        for (c in connectors) {
+            val toolsArr = JSONArray()
+            for (t in c.discoveredTools.take(25)) {
+                toolsArr.put(
+                    JSONObject()
+                        .put("name", t.name)
+                        .put("desc", t.description.take(240))
+                        .put("schema", t.inputSchemaJson.take(600))
+                        .put("enabled", t.enabled)
+                )
+            }
+            arr.put(
+                JSONObject()
+                    .put("id", c.id)
+                    .put("name", c.name.take(80))
+                    .put("kind", c.kind.id)
+                    .put("url", c.endpointUrl.take(400))
+                    .put("desc", c.description.take(240))
+                    .put("authHdr", c.authHeaderName.take(64))
+                    .put("authPre", c.authPrefix.take(24))
+                    .put("hasTok", c.hasToken)
+                    .put("enabled", c.isEnabled)
+                    .put("autoChat", c.autoIncludeInChat)
+                    .put("confirm", c.requireConfirm)
+                    .put("tools", toolsArr)
+                    .put("status", c.lastStatus.take(180))
+                    .put("ts", c.lastConnectedAtMs)
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeConnectors(json: String): List<YunaConnector> {
+        if (json.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(json)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val name = o.optString("name").trim()
+                    val url = o.optString("url").trim()
+                    if (name.isBlank() || url.isBlank()) continue
+                    val toolsJson = o.optJSONArray("tools") ?: JSONArray()
+                    val tools = buildList {
+                        for (j in 0 until toolsJson.length()) {
+                            val to = toolsJson.optJSONObject(j) ?: continue
+                            val tName = to.optString("name").trim()
+                            if (tName.isNotBlank()) {
+                                add(
+                                    ConnectorToolSchema(
+                                        name = tName,
+                                        description = to.optString("desc"),
+                                        inputSchemaJson = to.optString("schema").ifBlank { "{}" },
+                                        enabled = to.optBoolean("enabled", true)
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    add(
+                        YunaConnector(
+                            id = o.optString("id").ifBlank { "conn_${java.util.UUID.randomUUID().toString().take(8)}" },
+                            name = name,
+                            kind = ConnectorKind.fromId(o.optString("kind")),
+                            endpointUrl = url,
+                            description = o.optString("desc"),
+                            authHeaderName = o.optString("authHdr").ifBlank { "Authorization" },
+                            authPrefix = o.optString("authPre").ifBlank { "Bearer" },
+                            hasToken = o.optBoolean("hasTok", false),
+                            isEnabled = o.optBoolean("enabled", true),
+                            autoIncludeInChat = o.optBoolean("autoChat", true),
+                            requireConfirm = o.optBoolean("confirm", true),
+                            discoveredTools = tools,
+                            lastStatus = o.optString("status"),
+                            lastConnectedAtMs = o.optLong("ts", 0L)
+                        )
+                    )
                 }
             }
         }.getOrDefault(emptyList())
