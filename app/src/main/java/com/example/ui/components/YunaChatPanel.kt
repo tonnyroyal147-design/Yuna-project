@@ -51,9 +51,11 @@ import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -63,6 +65,8 @@ import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -133,10 +137,14 @@ fun YunaChatPanel(
     onFlipLiveCamera: () -> Unit = {},
     onAskAboutCamera: () -> Unit = {},
     onStopLiveCamera: () -> Unit = {},
+    onToggleContinuousAwareness: (Boolean) -> Unit = {},
+    onToggleProactiveVoiceCommentary: (Boolean) -> Unit = {},
     onPickPhoto: () -> Unit = {},
     onPickAnyFile: () -> Unit = {},
     onOpenKnowledge: () -> Unit = {},
     onOpenTools: () -> Unit = {},
+    onOpenStreamingStudio: () -> Unit = {},
+    onOpenMusicStudio: () -> Unit = {},
     onClearAttachment: () -> Unit = {},
     onSaveAttachmentToKnowledge: () -> Unit = {},
     onSaveMemorySuggestion: (String) -> Unit,
@@ -252,8 +260,13 @@ fun YunaChatPanel(
                 LiveCameraBanner(
                     lensFacing = state.liveCamera.lensFacing,
                     hasFrame = state.liveCamera.hasFrame,
+                    continuousAwareness = state.liveCamera.continuousAwarenessEnabled,
+                    proactiveVoice = state.liveCamera.proactiveVoiceCommentaryEnabled,
+                    latestCommentary = state.liveCamera.latestCommentaryText,
                     onFlipCamera = onFlipLiveCamera,
                     onAskView = onAskAboutCamera,
+                    onToggleContinuousAwareness = onToggleContinuousAwareness,
+                    onToggleProactiveVoice = onToggleProactiveVoiceCommentary,
                     onStop = onStopLiveCamera,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
                 )
@@ -439,6 +452,8 @@ fun YunaChatPanel(
                     onWatchWithMe = onStartWatchWithMe,
                     onOpenKnowledge = onOpenKnowledge,
                     onOpenTools = onOpenTools,
+                    onOpenStreamingStudio = onOpenStreamingStudio,
+                    onOpenMusicStudio = onOpenMusicStudio,
                     onDismiss = onTogglePlusMenu,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                 )
@@ -1024,8 +1039,13 @@ private fun MemoryReviewBanner(
 private fun LiveCameraBanner(
     lensFacing: CameraLensFacing,
     hasFrame: Boolean,
+    continuousAwareness: Boolean,
+    proactiveVoice: Boolean,
+    latestCommentary: String,
     onFlipCamera: () -> Unit,
     onAskView: () -> Unit,
+    onToggleContinuousAwareness: (Boolean) -> Unit,
+    onToggleProactiveVoice: (Boolean) -> Unit,
     onStop: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1045,85 +1065,136 @@ private fun LiveCameraBanner(
             .fillMaxWidth()
             .testTag("live_camera_banner")
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(10.dp)
-                    .alpha(dotAlpha)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary)
-            )
-            Text(
-                text = stringResource(
-                    if (lensFacing == CameraLensFacing.FRONT) R.string.live_cam_front_label else R.string.live_cam_back_label
-                ),
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            IconButton(
-                onClick = onFlipCamera,
-                modifier = Modifier.testTag("live_camera_flip_button")
+        Column(modifier = Modifier.padding(vertical = 4.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(start = 12.dp, end = 4.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Cameraswitch,
-                    contentDescription = stringResource(R.string.live_cam_flip),
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            if (hasFrame) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                Box(
                     modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable(onClick = onAskView)
-                        .testTag("live_camera_ask_button")
+                        .size(10.dp)
+                        .alpha(dotAlpha)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary)
+                )
+                Text(
+                    text = stringResource(
+                        if (lensFacing == CameraLensFacing.FRONT) R.string.live_cam_front_label else R.string.live_cam_back_label
+                    ),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+
+                // Continuous Awareness toggle
+                IconButton(
+                    onClick = { onToggleContinuousAwareness(!continuousAwareness) },
+                    modifier = Modifier.size(32.dp).testTag("live_camera_awareness_toggle")
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    Icon(
+                        imageVector = Icons.Rounded.Visibility,
+                        contentDescription = "Toggle Continuous Awareness",
+                        tint = if (continuousAwareness) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                // Proactive Voice Commentary toggle
+                if (continuousAwareness) {
+                    IconButton(
+                        onClick = { onToggleProactiveVoice(!proactiveVoice) },
+                        modifier = Modifier.size(32.dp).testTag("live_camera_voice_toggle")
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "Look",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurface
+                            imageVector = if (proactiveVoice) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
+                            contentDescription = "Toggle Voice Commentary",
+                            tint = if (proactiveVoice) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
+
+                IconButton(
+                    onClick = onFlipCamera,
+                    modifier = Modifier.size(32.dp).testTag("live_camera_flip_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Cameraswitch,
+                        contentDescription = stringResource(R.string.live_cam_flip),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                if (hasFrame) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(onClick = onAskView)
+                            .testTag("live_camera_ask_button")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "Look",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+
+                TextButton(
+                    onClick = onStop,
+                    modifier = Modifier.testTag("live_camera_stop_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.StopCircle,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.notif_action_stop),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
             }
-            TextButton(
-                onClick = onStop,
-                modifier = Modifier.testTag("live_camera_stop_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.StopCircle,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    text = stringResource(R.string.notif_action_stop),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.error
-                )
+
+            // Proactive Observation Commentary
+            if (continuousAwareness && latestCommentary.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "👀 $latestCommentary",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
             }
         }
     }
@@ -1143,6 +1214,8 @@ private fun ChatPlusMenuTray(
     onWatchWithMe: () -> Unit,
     onOpenKnowledge: () -> Unit,
     onOpenTools: () -> Unit,
+    onOpenStreamingStudio: () -> Unit,
+    onOpenMusicStudio: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1245,6 +1318,22 @@ private fun ChatPlusMenuTray(
                     containerColor = if (isSharingScreen) extras.mintPill else MaterialTheme.colorScheme.surface,
                     onClick = onScreenShare,
                     tag = "plus_screen_share"
+                )
+                PlusActionTile(
+                    icon = Icons.Rounded.LiveTv,
+                    title = stringResource(R.string.plus_action_streaming),
+                    subtitle = stringResource(R.string.plus_action_streaming_sub),
+                    containerColor = extras.pinkPill.copy(alpha = 0.75f),
+                    onClick = onOpenStreamingStudio,
+                    tag = "plus_streaming"
+                )
+                PlusActionTile(
+                    icon = Icons.Rounded.MusicNote,
+                    title = stringResource(R.string.plus_action_music),
+                    subtitle = stringResource(R.string.plus_action_music_sub),
+                    containerColor = extras.mintPill.copy(alpha = 0.75f),
+                    onClick = onOpenMusicStudio,
+                    tag = "plus_music"
                 )
                 PlusActionTile(
                     icon = Icons.Rounded.Visibility,

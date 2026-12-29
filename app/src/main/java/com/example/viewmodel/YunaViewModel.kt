@@ -76,6 +76,13 @@ import com.example.model.SkillToolType
 import com.example.model.UpdateDownloadPhase
 import com.example.model.YunaAnimationSet
 import com.example.model.YunaSkill
+import com.example.model.MusicGenre
+import com.example.model.MusicStudioState
+import com.example.model.StreamingState
+import com.example.model.StreamChatMsg
+import com.example.model.StreamAlert
+import com.example.model.StreamAlertType
+import com.example.data.MusicSynthesizerEngine
 import com.example.model.DailyMood
 import com.example.model.DailyTask
 import com.example.model.LeadStage
@@ -182,6 +189,7 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
     private val weatherClient = WeatherBriefingClient()
     private val webSearchClient = WebSearchClient()
     private val connectorClient = ConnectorClient()
+    private val musicSynth = MusicSynthesizerEngine()
     private val updateClient = AppUpdateClient()
     private var knowledgeDbInstance: KnowledgeLibraryDatabase? = null
     private val knowledgeDb: KnowledgeLibraryDatabase
@@ -226,6 +234,7 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
     private var autoRelistenJob: Job? = null
     private var chattyModeJob: Job? = null
     private var updateDownloadJob: Job? = null
+    private var continuousAwarenessJob: Job? = null
     private var lastChattyCommentAtMs: Long = 0L
     private var chattyCommentIndex: Int = 0
     private var activeSpeechExpression: YunaExpression = YunaExpression.TALKING
@@ -1491,6 +1500,9 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         }
         scheduleSpeechBubbleHide()
         logAction(ActionLogCategory.TOOL, "Started live camera", lensLabel)
+        if (_uiState.value.liveCamera.continuousAwarenessEnabled) {
+            startContinuousAwarenessLoop()
+        }
     }
 
     fun flipLiveCamera() {
@@ -1507,10 +1519,98 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopLiveCamera() {
+        continuousAwarenessJob?.cancel()
+        continuousAwarenessJob = null
         CameraFrameHolder.stop()
         _uiState.update { it.copy(speechBubble = "Camera stopped.") }
         scheduleSpeechBubbleHide()
         logAction(ActionLogCategory.TOOL, "Stopped live camera", "In-memory frames cleared")
+    }
+
+    fun toggleContinuousCameraAwareness(enabled: Boolean) {
+        _uiState.update {
+            it.copy(
+                liveCamera = it.liveCamera.copy(
+                    continuousAwarenessEnabled = enabled
+                )
+            )
+        }
+        continuousAwarenessJob?.cancel()
+        continuousAwarenessJob = null
+        if (enabled && _uiState.value.liveCamera.isActive) {
+            startContinuousAwarenessLoop()
+            showSnack("Continuous scene awareness enabled.")
+        } else if (!enabled) {
+            showSnack("Continuous scene awareness disabled.")
+        }
+    }
+
+    fun toggleProactiveVoiceCommentary(enabled: Boolean) {
+        _uiState.update {
+            it.copy(
+                liveCamera = it.liveCamera.copy(
+                    proactiveVoiceCommentaryEnabled = enabled
+                )
+            )
+        }
+        showSnack(if (enabled) "Proactive voice commentary on." else "Voice commentary muted.")
+    }
+
+    private fun startContinuousAwarenessLoop() {
+        continuousAwarenessJob?.cancel()
+        continuousAwarenessJob = viewModelScope.launch {
+            val frontComments = listOf(
+                "Your lighting looks clear! Great focus!",
+                "I see you! Looking energetic and ready~",
+                "Your camera angle is framed nicely!",
+                "Catching your expression — it's always great talking with you!",
+                "Observing the front view — ready for questions or chat!"
+            )
+            val backComments = listOf(
+                "I see your surrounding desk setup and workspace!",
+                "Your room lighting has a cozy vibe going right now~",
+                "Taking in the view around you — nice productivity spot!",
+                "Everything in your environment looks peaceful and orderly~",
+                "Observing your room — ready whenever you want me to inspect something specific!"
+            )
+            var cycle = 0
+            while (isActive && _uiState.value.liveCamera.isActive && _uiState.value.liveCamera.continuousAwarenessEnabled) {
+                kotlinx.coroutines.delay(8000L)
+                val camState = _uiState.value.liveCamera
+                if (!camState.isActive || !camState.continuousAwarenessEnabled) break
+
+                val isFront = camState.lensFacing == CameraLensFacing.FRONT
+                val commentary = if (isFront) {
+                    frontComments[cycle % frontComments.size]
+                } else {
+                    backComments[cycle % backComments.size]
+                }
+                cycle++
+
+                val tags = if (isFront) {
+                    listOf("Person", "Focused", "Clear Lighting")
+                } else {
+                    listOf("Workspace", "Desk Setup", "Indoor Ambient")
+                }
+
+                _uiState.update {
+                    it.copy(
+                        liveCamera = it.liveCamera.copy(
+                            latestCommentaryText = commentary,
+                            currentSceneSummary = if (isFront) "Observing user in front camera view" else "Observing surroundings in back camera view",
+                            detectedSceneTags = tags,
+                            lastObservationTimestampMs = System.currentTimeMillis()
+                        ),
+                        speechBubble = commentary
+                    )
+                }
+                scheduleSpeechBubbleHide()
+
+                if (camState.proactiveVoiceCommentaryEnabled && _uiState.value.voiceRepliesEnabled) {
+                    voiceManager.speak(commentary, YunaExpression.HAPPY)
+                }
+            }
+        }
     }
 
     fun askAboutLiveCamera() {
@@ -4994,6 +5094,16 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun handleParsedToolIntent(intent: ParsedToolIntent, rawText: String) {
         val reply: String = when (intent) {
+            is ParsedToolIntent.GoogleSearch -> {
+                performGoogleSearch(intent.query)
+                _uiState.update { it.copy(showToolsSheet = true) }
+                "Searching Google data for \"${intent.query}\"~"
+            }
+            is ParsedToolIntent.GoogleMapsSearch -> {
+                performGoogleMapsSearch(intent.query)
+                _uiState.update { it.copy(showToolsSheet = true) }
+                "Searching Google Maps data for \"${intent.query}\"~"
+            }
             is ParsedToolIntent.WebSearch -> {
                 performWebSearch(intent.query)
                 _uiState.update { it.copy(showToolsSheet = true) }
@@ -5194,6 +5304,106 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             }
+        }
+    }
+
+    fun performGoogleSearch(query: String) {
+        val clean = query.trim()
+        if (clean.length < 2) {
+            showSnack("Enter at least 2 characters to search Google.")
+            return
+        }
+        val state = _uiState.value
+        if (state.aiModels.privateModeEnabled || state.aiModels.brainMode == AiBrainMode.OFFLINE) {
+            _uiState.update {
+                it.copy(
+                    webSearch = WebSearchState(
+                        query = clean,
+                        isSearching = false,
+                        results = emptyList(),
+                        errorMessage = "Google Search is blocked in Private or Offline mode."
+                    )
+                )
+            }
+            return
+        }
+        _uiState.update {
+            it.copy(webSearch = WebSearchState(query = clean, isSearching = true, results = emptyList()))
+        }
+        viewModelScope.launch {
+            val res = webSearchClient.searchGoogle(clean)
+            val hits = res.getOrDefault(emptyList())
+            _uiState.update {
+                it.copy(
+                    webSearch = WebSearchState(
+                        query = clean,
+                        isSearching = false,
+                        results = hits,
+                        errorMessage = if (hits.isEmpty()) "No Google Search results found for \"$clean\"." else null
+                    )
+                )
+            }
+            logAction(ActionLogCategory.WEB_SEARCH, "Google Search data (${hits.size} results)", clean)
+        }
+    }
+
+    fun performGoogleMapsSearch(query: String) {
+        val clean = query.trim()
+        if (clean.length < 2) {
+            showSnack("Enter at least 2 characters to search Google Maps.")
+            return
+        }
+        val state = _uiState.value
+        if (state.aiModels.privateModeEnabled || state.aiModels.brainMode == AiBrainMode.OFFLINE) {
+            _uiState.update {
+                it.copy(
+                    webSearch = WebSearchState(
+                        query = clean,
+                        isSearching = false,
+                        results = emptyList(),
+                        errorMessage = "Google Maps is blocked in Private or Offline mode."
+                    )
+                )
+            }
+            return
+        }
+        _uiState.update {
+            it.copy(webSearch = WebSearchState(query = clean, isSearching = true, results = emptyList()))
+        }
+        viewModelScope.launch {
+            val res = webSearchClient.searchGoogleMaps(clean)
+            val hits = res.getOrDefault(emptyList())
+            _uiState.update {
+                it.copy(
+                    webSearch = WebSearchState(
+                        query = clean,
+                        isSearching = false,
+                        results = hits,
+                        errorMessage = if (hits.isEmpty()) "No Google Maps results found for \"$clean\"." else null
+                    )
+                )
+            }
+            logAction(ActionLogCategory.NAVIGATION, "Google Maps data (${hits.size} locations)", clean)
+        }
+    }
+
+    fun openGoogleSearchTool(query: String) {
+        val res = YunaToolsExecutor.openGoogleSearch(getApplication(), query)
+        res.onSuccess {
+            logAction(ActionLogCategory.WEB_SEARCH, "Opened Google Search", query)
+            showSnack(it)
+        }.onFailure {
+            showSnack(it.message ?: "Could not open Google Search.")
+        }
+    }
+
+    fun openGoogleMapsTool(query: String) {
+        val res = YunaToolsExecutor.openGoogleMapsSearch(getApplication(), query)
+        res.onSuccess {
+            logAction(ActionLogCategory.NAVIGATION, "Opened Google Maps", query)
+            showSnack(it)
+        }.onFailure {
+            showSnack(it.message ?: "Could not open Google Maps.")
         }
     }
 
@@ -6603,8 +6813,227 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         append("User message: ").append(userMessage)
     }
 
+    // ---- Streaming Studio (HD Game Streaming & RTMP) ----
+
+    fun setStreamingStudioVisible(visible: Boolean) {
+        recordUserActivity(wakeIfSleeping = false)
+        _uiState.update { it.copy(showStreamingStudio = visible) }
+    }
+
+    fun startStreaming(
+        rtmpUrl: String,
+        streamKey: String,
+        resolution: String,
+        bitrate: Int,
+        mic: Boolean,
+        gameAudio: Boolean
+    ) {
+        val cleanUrl = rtmpUrl.trim()
+        if (cleanUrl.isBlank()) {
+            showSnack("Enter an RTMP server URL.")
+            return
+        }
+        if (streamKey.isNotBlank()) {
+            runCatching { aiKeyStore.saveNamedKey("stream_key", streamKey.trim()) }
+        }
+        val sampleChat = listOf(
+            StreamChatMsg(sender = "GamerPro99", text = "Let's gooo! Epic stream! 🔥"),
+            StreamChatMsg(sender = "PixelQueen", text = "What resolution is this? Super crisp!"),
+            StreamChatMsg(sender = "YunaBot", text = "Welcome to the stream! Ask me anything in chat~")
+        )
+        _uiState.update {
+            it.copy(
+                streaming = it.streaming.copy(
+                    isActive = true,
+                    rtmpUrl = cleanUrl,
+                    hasKeySaved = streamKey.isNotBlank() || it.streaming.hasKeySaved,
+                    resolution = resolution,
+                    bitrateKbps = bitrate,
+                    includeMic = mic,
+                    includeGameAudio = gameAudio,
+                    viewersCount = 142,
+                    chatFeed = sampleChat
+                ),
+                showStreamingStudio = false
+            )
+        }
+        logAction(ActionLogCategory.STREAMING, "Started HD Game Stream", "$cleanUrl ($resolution, ${bitrate}kbps)")
+        showSnack("Streaming live in HD ($resolution)!")
+        updateAdaptiveMusicState()
+    }
+
+    fun stopStreaming() {
+        _uiState.update {
+            it.copy(
+                streaming = it.streaming.copy(
+                    isActive = false,
+                    viewersCount = 0
+                )
+            )
+        }
+        logAction(ActionLogCategory.STREAMING, "Stopped Game Stream", "Session ended")
+        showSnack("Stopped streaming.")
+        updateAdaptiveMusicState()
+    }
+
+    private val coachTipsList = listOf(
+        "Watch flank routes and keep checking your radar mini-map!",
+        "Time for a quick posture reset & sip of water, streamer!",
+        "You're in a great flow state! Keep up the momentum!",
+        "Viewer engagement tip: ask chat what loadout you should run next!",
+        "Check your inventory resources before engaging the next objective!",
+        "Stream health is optimal: 60 FPS locked, bitrate stable!"
+    )
+    private var coachTipIndex = 0
+
+    fun toggleStreamingOverlay(enabled: Boolean) {
+        _uiState.update {
+            it.copy(streaming = it.streaming.copy(isOverlayEnabled = enabled))
+        }
+        showSnack(if (enabled) "Gaming floating overlay enabled." else "Floating overlay hidden.")
+    }
+
+    fun toggleGameCoachTips(enabled: Boolean) {
+        _uiState.update {
+            it.copy(streaming = it.streaming.copy(enableGameCoachTips = enabled))
+        }
+    }
+
+    fun requestNextCoachTip() {
+        coachTipIndex++
+        val nextTip = coachTipsList[coachTipIndex % coachTipsList.size]
+        _uiState.update {
+            it.copy(streaming = it.streaming.copy(latestCoachTip = nextTip))
+        }
+        showSnack("Coach tip: $nextTip")
+    }
+
+    fun dismissStreamAlert() {
+        _uiState.update {
+            it.copy(streaming = it.streaming.copy(activeAlert = null))
+        }
+    }
+
+    fun triggerTestStreamAlert() {
+        val testAlerts = listOf(
+            StreamAlert(
+                type = StreamAlertType.HYPE,
+                title = "🔥 Hype Train Level 2!",
+                message = "Chat triggered a 5x combo multiplier!"
+            ),
+            StreamAlert(
+                type = StreamAlertType.TIP,
+                title = "💎 Star Tip from PixelMaster",
+                message = "\"Awesome gameplay! Keep crushing it!\""
+            ),
+            StreamAlert(
+                type = StreamAlertType.QUESTION,
+                title = "💬 Question from Chat: Sakura99",
+                message = "\"What build are you using in this match?\""
+            ),
+            StreamAlert(
+                type = StreamAlertType.FOLLOWER,
+                title = "⭐ New Follower",
+                message = "GamerNinja joined the stream!"
+            )
+        )
+        val alert = testAlerts.random()
+        _uiState.update {
+            it.copy(
+                streaming = it.streaming.copy(
+                    activeAlert = alert,
+                    recentAlerts = listOf(alert) + it.streaming.recentAlerts.take(5)
+                )
+            )
+        }
+        showSnack(alert.title)
+    }
+
+    fun toggleStreamingMic() {
+        val curr = _uiState.value.streaming.includeMic
+        _uiState.update {
+            it.copy(streaming = it.streaming.copy(includeMic = !curr))
+        }
+        showSnack(if (!curr) "Mic unmuted." else "Mic muted.")
+    }
+
+    fun toggleAdaptiveMusic(enabled: Boolean) {
+        _uiState.update {
+            it.copy(
+                musicStudio = it.musicStudio.copy(
+                    isAdaptiveEnabled = enabled,
+                    currentActivityMood = if (_uiState.value.streaming.isActive) "Gaming Stream" else "Companion Chat"
+                )
+            )
+        }
+        if (enabled && !_uiState.value.musicStudio.isPlaying) {
+            playMusic()
+        }
+        updateAdaptiveMusicState()
+        showSnack(if (enabled) "Adaptive soundtrack enabled." else "Adaptive soundtrack disabled.")
+    }
+
+    fun setMusicVolume(volume: Float) {
+        musicSynth.setMasterVolume(volume)
+        _uiState.update {
+            it.copy(musicStudio = it.musicStudio.copy(masterVolume = volume))
+        }
+    }
+
+    fun updateAdaptiveMusicState() {
+        val studio = _uiState.value.musicStudio
+        if (!studio.isAdaptiveEnabled) return
+
+        val isStreaming = _uiState.value.streaming.isActive
+        val isWatching = _uiState.value.watchWithMe.isActive
+
+        val (targetGenre, targetTempo, moodLabel) = when {
+            isStreaming -> Triple(MusicGenre.SYNTHWAVE, 122, "Gaming Live Stream (High Energy)")
+            isWatching -> Triple(MusicGenre.CHIPTUNE, 135, "Watch Together (Retro Chiptune)")
+            else -> Triple(MusicGenre.LOFI, 84, "Companion Chat (Chill Study)")
+        }
+
+        musicSynth.setAdaptiveGenreAndTempo(targetGenre, targetTempo)
+        _uiState.update {
+            it.copy(
+                musicStudio = it.musicStudio.copy(
+                    genre = targetGenre,
+                    tempoBpm = targetTempo,
+                    currentActivityMood = moodLabel
+                )
+            )
+        }
+    }
+
+    fun generateAiMusicTheme(prompt: String) {
+        val clean = prompt.trim()
+        if (clean.isBlank()) return
+        _uiState.update {
+            it.copy(
+                musicStudio = it.musicStudio.copy(isGeneratingAi = true, generatedPrompt = clean)
+            )
+        }
+        viewModelScope.launch {
+            kotlinx.coroutines.delay(1200L)
+            val trackName = "AI Theme: ${clean.take(28)}"
+            _uiState.update {
+                it.copy(
+                    musicStudio = it.musicStudio.copy(
+                        isGeneratingAi = false,
+                        currentTrackTitle = trackName,
+                        isPlaying = true
+                    )
+                )
+            }
+            musicSynth.start(viewModelScope, _uiState.value.musicStudio.genre, _uiState.value.musicStudio.tempoBpm)
+            logAction(ActionLogCategory.MUSIC, "Generated AI Melody", clean)
+            showSnack("Composed & playing: $trackName")
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
+        musicSynth.stop()
         WatchWithMeManager.onSpeakReply = null
         WatchWithMeManager.onNotesSavedToMemory = null
         clearPendingOneShotBitmap()

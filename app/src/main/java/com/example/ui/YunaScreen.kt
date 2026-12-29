@@ -77,8 +77,11 @@ import com.example.ui.components.OnlineSendConfirmDialog
 import com.example.model.VoiceProfile
 import com.example.model.YunaConnector
 import com.example.model.YunaSkill
+import com.example.model.MusicGenre
 import com.example.ui.components.ConnectorApprovalDialog
 import com.example.ui.components.SkillApprovalDialog
+import com.example.ui.components.YunaStreamingStudioSheet
+import com.example.ui.components.YunaMusicStudioSheet
 import com.example.ui.components.YunaAiModelsScreen
 import com.example.ui.components.HandsModeActions
 import com.example.ui.components.YunaHandsModeSheet
@@ -277,6 +280,9 @@ fun YunaScreen(
     onPrepareEmailTool: (PreparedToolDraft.Email) -> Unit = {},
     onPrepareSmsTool: (PreparedToolDraft.Sms) -> Unit = {},
     onWebSearch: (String) -> Unit = {},
+    onGoogleSearch: (String) -> Unit = {},
+    onGoogleMapsSearch: (String) -> Unit = {},
+    onOpenGoogleMapsTool: (String) -> Unit = {},
     onOpenSourceUrl: (String) -> Unit = {},
     onClearActionLog: () -> Unit = {},
     onOpenMemory: () -> Unit = {},
@@ -325,6 +331,16 @@ fun YunaScreen(
     onToggleIncludeWebConnectors: (Boolean) -> Unit = {},
     onApproveConnectorCall: () -> Unit = {},
     onDenyConnectorCall: () -> Unit = {},
+    onOpenStreamingStudio: () -> Unit = {},
+    onCloseStreamingStudio: () -> Unit = {},
+    onStartStream: (String, String, String, Int, Boolean, Boolean) -> Unit = { _, _, _, _, _, _ -> },
+    onStopStream: () -> Unit = {},
+    onOpenMusicStudio: () -> Unit = {},
+    onCloseMusicStudio: () -> Unit = {},
+    onSelectMusicGenre: (MusicGenre) -> Unit = {},
+    onPlayMusic: () -> Unit = {},
+    onStopMusic: () -> Unit = {},
+    onGenerateAiMusicTheme: (String) -> Unit = {},
     handsModeActions: HandsModeActions = HandsModeActions(),
     updateActions: YunaUpdateActions = YunaUpdateActions()
 ) {
@@ -519,6 +535,8 @@ fun YunaScreen(
                             onPickAnyFile = onPickAnyFile,
                             onOpenKnowledge = onOpenKnowledge,
                             onOpenTools = onOpenTools,
+                            onOpenStreamingStudio = onOpenStreamingStudio,
+                            onOpenMusicStudio = onOpenMusicStudio,
                             onClearAttachment = onClearAttachment,
                             onSaveAttachmentToKnowledge = onSaveAttachmentToKnowledge,
                             onSaveMemorySuggestion = onSaveMemorySuggestion,
@@ -683,6 +701,8 @@ fun YunaScreen(
                             onPickAnyFile = onPickAnyFile,
                             onOpenKnowledge = onOpenKnowledge,
                             onOpenTools = onOpenTools,
+                            onOpenStreamingStudio = onOpenStreamingStudio,
+                            onOpenMusicStudio = onOpenMusicStudio,
                             onClearAttachment = onClearAttachment,
                             onSaveAttachmentToKnowledge = onSaveAttachmentToKnowledge,
                             onSaveMemorySuggestion = onSaveMemorySuggestion,
@@ -1015,13 +1035,36 @@ fun YunaScreen(
             onCreateCalendarEvent = onCreateCalendarEvent,
             onOpenApp = onOpenAppTool,
             onNavigate = onNavigateTool,
+            onOpenGoogleMaps = onOpenGoogleMapsTool,
             onPrepareCall = onPrepareCallTool,
             onPrepareEmail = onPrepareEmailTool,
             onPrepareSms = onPrepareSmsTool,
             onWebSearch = onWebSearch,
+            onGoogleSearch = onGoogleSearch,
+            onGoogleMapsSearch = onGoogleMapsSearch,
             onOpenSourceUrl = onOpenSourceUrl,
             onClearActionLog = onClearActionLog,
             onDismiss = onCloseTools
+        )
+    }
+
+    if (state.showStreamingStudio) {
+        YunaStreamingStudioSheet(
+            state = state.streaming,
+            onStartStream = onStartStream,
+            onStopStream = onStopStream,
+            onDismiss = onCloseStreamingStudio
+        )
+    }
+
+    if (state.showMusicStudio) {
+        YunaMusicStudioSheet(
+            state = state.musicStudio,
+            onSelectGenre = onSelectMusicGenre,
+            onPlayMusic = onPlayMusic,
+            onStopMusic = onStopMusic,
+            onGenerateAiTheme = onGenerateAiMusicTheme,
+            onDismiss = onCloseMusicStudio
         )
     }
 

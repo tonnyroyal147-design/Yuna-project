@@ -639,4 +639,8 @@
     <string name="connectors_approval_title">Allow connector tool?</string>
     <string name="connectors_approval_allow">Allow once</string>
     <string name="connectors_approval_deny">Deny</string>
+    <string name="plus_action_streaming">Game Stream</string>
+    <string name="plus_action_streaming_sub">HD RTMP broadcast</string>
+    <string name="plus_action_music">Music Studio</string>
+    <string name="plus_action_music_sub">Chiptune &amp; AI beats</string>
 </resources>

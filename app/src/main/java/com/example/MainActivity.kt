@@ -43,6 +43,7 @@ import com.example.model.VoiceProfile
 import com.example.model.YunaAccessory
 import com.example.model.YunaAnimationSet
 import com.example.model.YunaConnector
+import com.example.model.MusicGenre
 import com.example.model.YunaExpression
 import com.example.model.YunaMode
 import com.example.model.YunaMotion
@@ -229,6 +230,9 @@ private class YunaUiActions(
     val onPrepareEmailTool: (PreparedToolDraft.Email) -> Unit,
     val onPrepareSmsTool: (PreparedToolDraft.Sms) -> Unit,
     val onWebSearch: (String) -> Unit,
+    val onGoogleSearch: (String) -> Unit = {},
+    val onGoogleMapsSearch: (String) -> Unit = {},
+    val onOpenGoogleMapsTool: (String) -> Unit = {},
     val onOpenSourceUrl: (String) -> Unit,
     val onClearActionLog: () -> Unit,
     val onOpenMemory: () -> Unit,
@@ -277,6 +281,16 @@ private class YunaUiActions(
     val onToggleIncludeWebConnectors: (Boolean) -> Unit,
     val onApproveConnectorCall: () -> Unit,
     val onDenyConnectorCall: () -> Unit,
+    val onOpenStreamingStudio: () -> Unit,
+    val onCloseStreamingStudio: () -> Unit,
+    val onStartStream: (String, String, String, Int, Boolean, Boolean) -> Unit,
+    val onStopStream: () -> Unit,
+    val onOpenMusicStudio: () -> Unit,
+    val onCloseMusicStudio: () -> Unit,
+    val onSelectMusicGenre: (MusicGenre) -> Unit,
+    val onPlayMusic: () -> Unit,
+    val onStopMusic: () -> Unit,
+    val onGenerateAiMusicTheme: (String) -> Unit,
     val handsModeActions: HandsModeActions,
     val updateActions: YunaUpdateActions
 )
@@ -701,6 +715,9 @@ class MainActivity : ComponentActivity() {
             onPrepareEmailTool = a.onPrepareEmailTool,
             onPrepareSmsTool = a.onPrepareSmsTool,
             onWebSearch = a.onWebSearch,
+            onGoogleSearch = a.onGoogleSearch,
+            onGoogleMapsSearch = a.onGoogleMapsSearch,
+            onOpenGoogleMapsTool = a.onOpenGoogleMapsTool,
             onOpenSourceUrl = a.onOpenSourceUrl,
             onClearActionLog = a.onClearActionLog,
             onOpenMemory = a.onOpenMemory,
@@ -749,6 +766,16 @@ class MainActivity : ComponentActivity() {
             onToggleIncludeWebConnectors = a.onToggleIncludeWebConnectors,
             onApproveConnectorCall = a.onApproveConnectorCall,
             onDenyConnectorCall = a.onDenyConnectorCall,
+            onOpenStreamingStudio = a.onOpenStreamingStudio,
+            onCloseStreamingStudio = a.onCloseStreamingStudio,
+            onStartStream = a.onStartStream,
+            onStopStream = a.onStopStream,
+            onOpenMusicStudio = a.onOpenMusicStudio,
+            onCloseMusicStudio = a.onCloseMusicStudio,
+            onSelectMusicGenre = a.onSelectMusicGenre,
+            onPlayMusic = a.onPlayMusic,
+            onStopMusic = a.onStopMusic,
+            onGenerateAiMusicTheme = a.onGenerateAiMusicTheme,
             handsModeActions = a.handsModeActions,
             updateActions = a.updateActions
         )
@@ -921,6 +948,9 @@ class MainActivity : ComponentActivity() {
         onPrepareEmailTool = viewModel::prepareEmailTool,
         onPrepareSmsTool = viewModel::prepareSmsTool,
         onWebSearch = viewModel::performWebSearch,
+        onGoogleSearch = viewModel::performGoogleSearch,
+        onGoogleMapsSearch = viewModel::performGoogleMapsSearch,
+        onOpenGoogleMapsTool = viewModel::openGoogleMapsTool,
         onOpenSourceUrl = viewModel::openSourceUrl,
         onClearActionLog = viewModel::clearActionLog,
         onOpenMemory = { viewModel.setMemoryScreenVisible(true) },
@@ -979,6 +1009,16 @@ class MainActivity : ComponentActivity() {
         onToggleIncludeWebConnectors = viewModel::setIncludeWebConnectorsInSearch,
         onApproveConnectorCall = viewModel::approvePendingConnectorCall,
         onDenyConnectorCall = viewModel::denyPendingConnectorCall,
+        onOpenStreamingStudio = { viewModel.setStreamingStudioVisible(true) },
+        onCloseStreamingStudio = { viewModel.setStreamingStudioVisible(false) },
+        onStartStream = viewModel::startStreaming,
+        onStopStream = viewModel::stopStreaming,
+        onOpenMusicStudio = { viewModel.setMusicStudioVisible(true) },
+        onCloseMusicStudio = { viewModel.setMusicStudioVisible(false) },
+        onSelectMusicGenre = viewModel::selectMusicGenre,
+        onPlayMusic = viewModel::playMusic,
+        onStopMusic = viewModel::stopMusic,
+        onGenerateAiMusicTheme = viewModel::generateAiMusicTheme,
         handsModeActions = HandsModeActions(
             onToggleEnabled = viewModel::setHandsModeEnabled,
             onAddAllowedPackage = viewModel::addHandsAllowedPackage,

@@ -53,6 +53,33 @@ object YunaToolsExecutor {
             "Opened directions to \"$destination\"."
         }
 
+    fun openGoogleMapsSearch(context: Context, placeQuery: String): Result<String> =
+        runCatching {
+            val encoded = URLEncoder.encode(placeQuery.trim(), "UTF-8")
+            val mapsIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/search/?api=1&query=$encoded")).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            val geoIntent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$encoded")).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            if (mapsIntent.resolveActivity(context.packageManager) != null) {
+                context.startActivity(mapsIntent)
+            } else {
+                context.startActivity(geoIntent)
+            }
+            "Opened Google Maps search for \"$placeQuery\"."
+        }
+
+    fun openGoogleSearch(context: Context, query: String): Result<String> =
+        runCatching {
+            val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+            val searchIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$encoded")).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            context.startActivity(searchIntent)
+            "Opened Google Search for \"$query\"."
+        }
+
     fun openAppByName(context: Context, appQuery: String): Result<String> =
         runCatching {
             val target = appQuery.trim().lowercase()

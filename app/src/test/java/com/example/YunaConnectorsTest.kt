@@ -8,6 +8,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
@@ -254,7 +255,7 @@ class YunaConnectorsTest {
                 )
             }
         }
-        composeRule.onNodeWithTag("plus_connectors").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("plus_connectors").performScrollTo().assertIsDisplayed().performClick()
         assertTrue(opened)
     }
 

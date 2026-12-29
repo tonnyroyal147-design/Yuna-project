@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -24,6 +25,8 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Launch
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Navigation
+import androidx.compose.material.icons.rounded.Place
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material3.AlertDialog
@@ -31,6 +34,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -88,10 +93,13 @@ fun YunaToolsSheet(
     onCreateCalendarEvent: (PreparedToolDraft.CalendarEvent) -> Unit,
     onOpenApp: (String) -> Unit,
     onNavigate: (String) -> Unit,
+    onOpenGoogleMaps: (String) -> Unit = onNavigate,
     onPrepareCall: (String) -> Unit,
     onPrepareEmail: (PreparedToolDraft.Email) -> Unit,
     onPrepareSms: (PreparedToolDraft.Sms) -> Unit,
     onWebSearch: (String) -> Unit,
+    onGoogleSearch: (String) -> Unit = onWebSearch,
+    onGoogleMapsSearch: (String) -> Unit = onNavigate,
     onOpenSourceUrl: (String) -> Unit,
     onClearActionLog: () -> Unit,
     onDismiss: () -> Unit
@@ -162,6 +170,7 @@ fun YunaToolsSheet(
                         onCreateCalendarEvent = onCreateCalendarEvent,
                         onOpenApp = onOpenApp,
                         onNavigate = onNavigate,
+                        onOpenGoogleMaps = onOpenGoogleMaps,
                         onPrepareCall = onPrepareCall,
                         onPrepareEmail = onPrepareEmail,
                         onPrepareSms = onPrepareSms
@@ -175,6 +184,8 @@ fun YunaToolsSheet(
                         onSaveConnector = onSaveConnector,
                         onToggleConnector = onToggleConnector,
                         onWebSearch = onWebSearch,
+                        onGoogleSearch = onGoogleSearch,
+                        onGoogleMapsSearch = onGoogleMapsSearch,
                         onOpenSourceUrl = onOpenSourceUrl
                     )
                     2 -> ToolsActionLogTab(
@@ -225,6 +236,7 @@ private fun ToolsActionsTab(
     onCreateCalendarEvent: (PreparedToolDraft.CalendarEvent) -> Unit,
     onOpenApp: (String) -> Unit,
     onNavigate: (String) -> Unit,
+    onOpenGoogleMaps: (String) -> Unit = onNavigate,
     onPrepareCall: (String) -> Unit,
     onPrepareEmail: (PreparedToolDraft.Email) -> Unit,
     onPrepareSms: (PreparedToolDraft.Sms) -> Unit
@@ -347,12 +359,12 @@ private fun ToolsActionsTab(
                     enabled = appQuery.isNotBlank()
                 ) { Text("Open") }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedTextField(
                     value = navDest,
                     onValueChange = { navDest = it },
                     leadingIcon = { Icon(Icons.Rounded.Navigation, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                    placeholder = { Text("Navigate to place") },
+                    placeholder = { Text("Google Maps destination / place") },
                     singleLine = true,
                     modifier = Modifier.weight(1f).testTag("tools_nav_input")
                 )
@@ -363,8 +375,19 @@ private fun ToolsActionsTab(
                             navDest = ""
                         }
                     },
-                    enabled = navDest.isNotBlank()
+                    enabled = navDest.isNotBlank(),
+                    modifier = Modifier.testTag("tools_nav_button")
                 ) { Text("Go") }
+                OutlinedButton(
+                    onClick = {
+                        if (navDest.isNotBlank()) {
+                            onOpenGoogleMaps(navDest.trim())
+                            navDest = ""
+                        }
+                    },
+                    enabled = navDest.isNotBlank(),
+                    modifier = Modifier.testTag("tools_maps_button")
+                ) { Text("Maps") }
             }
         }
     }
@@ -466,6 +489,8 @@ private fun ToolsWebSearchTab(
     onSaveConnector: (YunaConnector, String?, Boolean) -> Unit,
     onToggleConnector: (String, Boolean) -> Unit,
     onWebSearch: (String) -> Unit,
+    onGoogleSearch: (String) -> Unit = onWebSearch,
+    onGoogleMapsSearch: (String) -> Unit = {},
     onOpenSourceUrl: (String) -> Unit
 ) {
     var query by remember(webSearch.query) { mutableStateOf(webSearch.query) }
@@ -498,7 +523,7 @@ private fun ToolsWebSearchTab(
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text("Search the web with sources…") },
+            placeholder = { Text("Search web, Google, or Maps…") },
             singleLine = true,
             modifier = Modifier.weight(1f).testTag("tools_search_input")
         )
@@ -511,6 +536,37 @@ private fun ToolsWebSearchTab(
             Spacer(Modifier.width(4.dp))
             Text("Go")
         }
+    }
+
+    // Quick source selection buttons: All, Google Search Data, Google Maps Data
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+    ) {
+        FilterChip(
+            selected = false,
+            onClick = { if (query.trim().length >= 2) onWebSearch(query.trim()) },
+            enabled = !isPrivateOrOffline && query.trim().length >= 2 && !webSearch.isSearching,
+            label = { Text("All Web Sources") },
+            leadingIcon = { Icon(Icons.Rounded.Public, contentDescription = null, modifier = Modifier.size(16.dp)) },
+            modifier = Modifier.testTag("chip_search_all")
+        )
+        FilterChip(
+            selected = false,
+            onClick = { if (query.trim().length >= 2) onGoogleSearch(query.trim()) },
+            enabled = !isPrivateOrOffline && query.trim().length >= 2 && !webSearch.isSearching,
+            label = { Text("Google Search") },
+            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp)) },
+            modifier = Modifier.testTag("chip_search_google")
+        )
+        FilterChip(
+            selected = false,
+            onClick = { if (query.trim().length >= 2) onGoogleMapsSearch(query.trim()) },
+            enabled = !isPrivateOrOffline && query.trim().length >= 2 && !webSearch.isSearching,
+            label = { Text("Google Maps Data") },
+            leadingIcon = { Icon(Icons.Rounded.Place, contentDescription = null, modifier = Modifier.size(16.dp)) },
+            modifier = Modifier.testTag("chip_search_maps")
+        )
     }
 
     if (webSearch.isSearching) {

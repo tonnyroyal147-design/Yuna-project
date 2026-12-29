@@ -135,7 +135,13 @@ enum class CameraLensFacing {
 data class LiveCameraState(
     val isActive: Boolean = false,
     val lensFacing: CameraLensFacing = CameraLensFacing.FRONT,
-    val hasFrame: Boolean = false
+    val hasFrame: Boolean = false,
+    val continuousAwarenessEnabled: Boolean = false,
+    val proactiveVoiceCommentaryEnabled: Boolean = true,
+    val currentSceneSummary: String = "",
+    val detectedSceneTags: List<String> = emptyList(),
+    val latestCommentaryText: String = "",
+    val lastObservationTimestampMs: Long = 0L
 )
 
 enum class AttachmentKind {
@@ -469,7 +475,11 @@ data class YunaUiState(
     val includeWebConnectorsInSearch: Boolean = true,
     val pendingConnectorCall: PendingConnectorCallPrompt? = null,
     val connectorsBusyId: String? = null,
+    val streaming: StreamingState = StreamingState(),
+    val musicStudio: MusicStudioState = MusicStudioState(),
     val showToolsSheet: Boolean = false,
+    val showStreamingStudio: Boolean = false,
+    val showMusicStudio: Boolean = false,
     val showMemoryScreen: Boolean = false,
     val showKnowledgeScreen: Boolean = false,
     val showSkillsScreen: Boolean = false,

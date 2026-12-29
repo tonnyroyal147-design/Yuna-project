@@ -22,7 +22,9 @@ enum class ActionLogCategory(val label: String) {
     HANDS("Hands"),
     SKILL("Skill"),
     IDEA_LAB("Idea Lab"),
-    CONNECTOR("Connector")
+    CONNECTOR("Connector"),
+    STREAMING("Streaming"),
+    MUSIC("Music")
 }
 
 data class ActionLogEntry(
@@ -117,11 +119,15 @@ sealed interface ParsedToolIntent {
     data class PrepareSms(val to: String, val body: String) : ParsedToolIntent
     data class AddCalendarEvent(val title: String) : ParsedToolIntent
     data class WebSearch(val query: String) : ParsedToolIntent
+    data class GoogleSearch(val query: String) : ParsedToolIntent
+    data class GoogleMapsSearch(val query: String) : ParsedToolIntent
 }
 
 object YunaToolCommandParser {
     private val OPEN_APP_REGEX = Regex("^(?:open|launch|start)\\s+(.+?)$", RegexOption.IGNORE_CASE)
     private val NAV_REGEX = Regex("^(?:navigate|directions|route|take me)\\s+(?:to\\s+)?(.+?)$", RegexOption.IGNORE_CASE)
+    private val GOOGLE_MAPS_REGEX = Regex("^(?:maps|google maps|search maps|find on maps|find place)\\s+(?:for\\s+|to\\s+)?(.+?)$", RegexOption.IGNORE_CASE)
+    private val GOOGLE_SEARCH_REGEX = Regex("^(?:google search|search google(?: for)?)\\s+(.+)$", RegexOption.IGNORE_CASE)
     private val CALL_REGEX = Regex("^(?:call|dial|prepare call(?: to)?)\\s+(.+?)$", RegexOption.IGNORE_CASE)
     private val SMS_REGEX = Regex("^(?:text|sms|message|prepare text(?: to)?)\\s+(\\+?[\\d\\s-]+?)\\s*(?::|saying|that)?\\s+(.+)$", RegexOption.IGNORE_CASE)
     private val EMAIL_REGEX = Regex("^(?:email|mail|draft email(?: to)?|prepare email(?: to)?)\\s+([^\\s]+@[^\\s]+)(?:\\s+(?:subject|about)\\s+(.+))?$", RegexOption.IGNORE_CASE)
@@ -132,6 +138,14 @@ object YunaToolCommandParser {
         val text = raw.trim().trimEnd('.', '!')
         if (text.isBlank()) return null
 
+        GOOGLE_MAPS_REGEX.find(text)?.let { m ->
+            val place = m.groupValues[1].trim()
+            if (place.length >= 2) return ParsedToolIntent.GoogleMapsSearch(place)
+        }
+        GOOGLE_SEARCH_REGEX.find(text)?.let { m ->
+            val q = m.groupValues[1].trim()
+            if (q.length >= 2) return ParsedToolIntent.GoogleSearch(q)
+        }
         SEARCH_REGEX.find(text)?.let { m ->
             val q = m.groupValues[1].trim()
             if (q.length >= 2) return ParsedToolIntent.WebSearch(q)
