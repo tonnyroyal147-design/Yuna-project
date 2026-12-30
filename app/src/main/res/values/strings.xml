@@ -328,9 +328,9 @@
     <string name="wake_sensitivity_balanced">Balanced</string>
     <string name="wake_sensitivity_sensitive">Sensitive</string>
     <string name="wake_low_battery_label">Pause on low battery</string>
-    <string name="wake_import_vosk">Import Vosk offline model</string>
+    <string name="wake_import_vosk">Choose Vosk model .zip</string>
     <string name="wake_vosk_ready">Vosk offline model installed</string>
-    <string name="wake_vosk_missing">Optional: import a Vosk English model folder for exact phrase spotting</string>
+    <string name="wake_vosk_missing">Optional: download the small English Vosk model, then choose the .zip file</string>
     <string name="wake_bg_guide_button">Background activity guide</string>
     <string name="wake_bg_guide_title">Allow Background Activity</string>
     <string name="wake_bg_guide_body">Some phones stop background apps when the screen turns off. To keep \"Hey Yuna\" reliable:\n\n• Pixel / Stock Android: Open App Info → App battery usage → select Unrestricted.\n• Samsung One UI: App Info → Battery → select Unrestricted.\n• Xiaomi / MIUI / HyperOS: App Info → Battery saver → No restrictions, and turn on Autostart.\n• OnePlus / Oppo / Vivo: Allow Background Activity and disable Sleep standby optimization.\n\nYuna only listens while the foreground notification is shown and stops immediately when you tap Stop.</string>

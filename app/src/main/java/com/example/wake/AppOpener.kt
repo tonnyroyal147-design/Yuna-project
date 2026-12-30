@@ -36,6 +36,26 @@ object AppOpener {
         return name
     }
 
+    /** The label and package of the installed app that matches the spoken name. */
+    fun find(context: Context, name: String): Pair<String, String>? {
+        val pm = context.packageManager
+        val wanted = name.replace(" ", "")
+        return runCatching {
+            val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val apps = pm.queryIntentActivities(query, 0).map { info ->
+                val label = info.loadLabel(pm).toString()
+                Triple(label.lowercase().filter { it.isLetterOrDigit() }, label, info.activityInfo.packageName)
+            }
+            var match = apps.firstOrNull { it.first == wanted }
+                ?: apps.firstOrNull { it.first == wanted.removePrefix("google") }
+            if (match == null && wanted.length >= 3) {
+                match = apps.firstOrNull { it.first.startsWith(wanted) }
+                    ?: apps.firstOrNull { it.first.contains(wanted) }
+            }
+            match?.let { it.second to it.third }
+        }.getOrNull()
+    }
+
     fun open(context: Context, name: String): String {
         // The accessibility helper is allowed to open apps while Yuna is in the background.
         val launcher: Context = YunaLedgeAccessibilityService.instance ?: context

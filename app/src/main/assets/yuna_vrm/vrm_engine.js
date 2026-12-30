@@ -206,21 +206,99 @@ function shrinkLargeTextures(root, maxDim = MAX_TEXTURE_DIM) {
 /**
  * Relaxed natural standing pose with arms down when no idle.vrma/fbx is loaded.
  */
+// VRM 0.x bones are mirrored compared with VRM 1.0, so X and Z turns must be flipped.
+function sideSign(vrm) {
+  return vrm.meta?.metaVersion === '0' ? -1 : 1;
+}
+
+const CALM_POSE = {
+  leftShoulder: [0, 0, -0.05],
+  rightShoulder: [0, 0, 0.05],
+  leftUpperArm: [0.06, 0, -1.32],
+  rightUpperArm: [0.06, 0, 1.32],
+  leftLowerArm: [0, 0.08, -0.14],
+  rightLowerArm: [0, -0.08, 0.14],
+};
+
+function setBone(vrm, name, x, y, z) {
+  const node = vrm.humanoid?.getNormalizedBoneNode(name);
+  const s = sideSign(vrm);
+  if (node) node.rotation.set(x * s, y, z * s);
+}
+
 function applyCalmStandingPose(vrm) {
-  const leftUpper = vrm.humanoid?.getNormalizedBoneNode('leftUpperArm');
-  const rightUpper = vrm.humanoid?.getNormalizedBoneNode('rightUpperArm');
-  const leftLower = vrm.humanoid?.getNormalizedBoneNode('leftLowerArm');
-  const rightLower = vrm.humanoid?.getNormalizedBoneNode('rightLowerArm');
-  const leftShoulder = vrm.humanoid?.getNormalizedBoneNode('leftShoulder');
-  const rightShoulder = vrm.humanoid?.getNormalizedBoneNode('rightShoulder');
-  if (leftShoulder) leftShoulder.rotation.set(0, 0, -0.05);
-  if (rightShoulder) rightShoulder.rotation.set(0, 0, 0.05);
-  if (leftUpper) leftUpper.rotation.set(0.06, 0, -1.32);
-  if (rightUpper) rightUpper.rotation.set(0.06, 0, 1.32);
-  if (leftLower) leftLower.rotation.set(0, 0.08, -0.14);
-  if (rightLower) rightLower.rotation.set(0, -0.08, 0.14);
+  for (const [name, r] of Object.entries(CALM_POSE)) setBone(vrm, name, ...r);
   vrm.update(0);
 }
+
+// Gestures made in code, used when no animation file is loaded for them.
+const GESTURE_SECONDS = { wave: 2.6, happy: 2.2, thinking: 3.0, dance: 4.0, jump: 1.2 };
+let gesture = null;
+let gestureTime = 0;
+
+function startGesture(name) {
+  if (!GESTURE_SECONDS[name] || !currentVrm) return false;
+  if (activeAction) {
+    activeAction.fadeOut(CROSSFADE_SECONDS);
+    activeAction = null;
+    activeMotion = 'idle';
+  }
+  gesture = name;
+  gestureTime = 0;
+  return true;
+}
+
+function applyGesture(vrm, delta) {
+  const pose = {};
+  for (const [name, r] of Object.entries(CALM_POSE)) pose[name] = [...r];
+  pose.head = [0, 0, 0];
+  let lift = 0;
+
+  if (gesture) {
+    gestureTime += delta;
+    const total = GESTURE_SECONDS[gesture];
+    const t = gestureTime;
+    const w = THREE.MathUtils.clamp(Math.min(t / 0.3, (total - t) / 0.35), 0, 1);
+    const mix = (name, target) => {
+      pose[name] = pose[name].map((v, i) => THREE.MathUtils.lerp(v, target[i], w));
+    };
+    if (gesture === 'wave') {
+      mix('rightUpperArm', [0, 0, -0.25]);
+      mix('rightLowerArm', [0, 0, -1.35 + Math.sin(t * 9) * 0.4]);
+      mix('head', [0, 0, -0.12]);
+    } else if (gesture === 'happy') {
+      mix('leftUpperArm', [0, 0, 0.75 + Math.sin(t * 10) * 0.15]);
+      mix('rightUpperArm', [0, 0, -0.75 - Math.sin(t * 10) * 0.15]);
+      mix('leftLowerArm', [0, 0, 0.5]);
+      mix('rightLowerArm', [0, 0, -0.5]);
+      lift = Math.abs(Math.sin(t * 7)) * 0.05 * w;
+    } else if (gesture === 'thinking') {
+      mix('rightUpperArm', [0, 0.35, 1.15]);
+      mix('rightLowerArm', [0, 2.25, 0]);
+      mix('head', [0.08, 0, 0.14]);
+    } else if (gesture === 'dance') {
+      const beat = Math.sin(t * 6);
+      mix('leftUpperArm', [0, 0, -0.35 + beat * 0.7]);
+      mix('rightUpperArm', [0, 0, 0.35 + beat * 0.7]);
+      mix('leftLowerArm', [0, -0.9, 0]);
+      mix('rightLowerArm', [0, 0.9, 0]);
+      mix('head', [0, 0, beat * 0.14]);
+      lift = Math.abs(Math.sin(t * 6)) * 0.035 * w;
+    } else if (gesture === 'jump') {
+      lift = Math.sin(Math.PI * Math.min(t / total, 1)) * 0.22;
+      mix('leftUpperArm', [0, 0, -0.55]);
+      mix('rightUpperArm', [0, 0, 0.55]);
+    }
+    if (t >= total) gesture = null;
+  }
+
+  for (const [name, r] of Object.entries(pose)) setBone(vrm, name, ...r);
+  if (baseSceneY == null) baseSceneY = vrm.scene.position.y;
+  vrm.scene.position.y = baseSceneY + lift;
+}
+
+let baseYaw = 0;
+let baseSceneY = null;
 
 /**
  * Auto-frames the entire VRM body from its bounding box, centered horizontally and
@@ -419,6 +497,9 @@ async function loadVrmFromArrayBuffer(arrayBuffer, fileName) {
     if (typeof VRMUtils.rotateVRM0 === 'function') {
       VRMUtils.rotateVRM0(vrm);
     }
+    baseYaw = vrm.scene.rotation.y;
+    baseSceneY = null;
+    gesture = null;
 
     // 8. Shrink oversized textures for mobile GPU & battery efficiency.
     shrinkLargeTextures(vrm.scene, MAX_TEXTURE_DIM);
@@ -642,7 +723,9 @@ function applyMoodExpressions(vrm, delta) {
 // Public bridge invoked from Android Jetpack Compose
 window.YunaStage = {
   playMotion(name) {
+    if (!actions[name] && startGesture(name)) return;
     if (!MOTION_NAMES.includes(name)) return;
+    gesture = null;
     crossfadeTo(name);
   },
   setMood(moodName) {
@@ -784,6 +867,7 @@ function handlePointerEnd(e) {
         lastTapAtMs = 0;
       } else {
         lastTapAtMs = now;
+        window.YunaStage.playMotion('wave');
       }
     }
     lastDragX = null;
@@ -844,11 +928,12 @@ function animate(nowMs) {
     const viewLerp = 1 - Math.exp(-10 * delta);
     userYaw = THREE.MathUtils.lerp(userYaw, targetUserYaw, viewLerp);
     userZoom = THREE.MathUtils.lerp(userZoom, targetUserZoom, viewLerp);
-    currentVrm.scene.rotation.y = userYaw;
+    currentVrm.scene.rotation.y = baseYaw + userYaw;
     applyCameraTransform();
 
     // 6. Subtle breathing & weight sway when no idle clip is playing
     if (!activeAction) {
+      applyGesture(currentVrm, delta);
       const spine = currentVrm.humanoid?.getNormalizedBoneNode('spine');
       const chest = currentVrm.humanoid?.getNormalizedBoneNode('chest');
       const hips = currentVrm.humanoid?.getNormalizedBoneNode('hips');
@@ -867,7 +952,7 @@ function animate(nowMs) {
       const gazeYaw = THREE.MathUtils.clamp(lookCurrent.x * maxYaw, -maxYaw, maxYaw);
       const gazePitch = THREE.MathUtils.clamp(-lookCurrent.y * maxPitch, -maxPitch, maxPitch);
       head.rotation.y = THREE.MathUtils.clamp(head.rotation.y + gazeYaw * 0.55, -maxYaw, maxYaw);
-      head.rotation.x = THREE.MathUtils.clamp(head.rotation.x + gazePitch * 0.55, -maxPitch, maxPitch);
+      head.rotation.x = THREE.MathUtils.clamp(head.rotation.x + gazePitch * 0.55 * sideSign(currentVrm), -maxPitch, maxPitch);
     }
     lookAtTarget.position.set(
       lookCurrent.x * 0.65,

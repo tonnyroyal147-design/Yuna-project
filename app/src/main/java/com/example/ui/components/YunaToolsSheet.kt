@@ -125,7 +125,7 @@ fun YunaToolsSheet(
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
-            Spacer(Modifier.height(10.dp))
+            YunaSelfCheck()
 
             PrimaryTabRow(selectedTabIndex = selectedTab) {
                 Tab(

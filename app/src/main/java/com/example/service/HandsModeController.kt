@@ -40,6 +40,7 @@ class HandsModeController(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val overlay = HandsModeOverlayController(context)
     private var taskJob: Job? = null
+    private var ballWasOnly: Boolean? = null
     private var pendingConfirmDeferred: CompletableDeferred<Boolean>? = null
 
     init {
@@ -48,7 +49,7 @@ class HandsModeController(
         HandsModeStateHolder.onCancelConfirmationRequested = { pendingConfirmDeferred?.complete(false) }
     }
 
-    fun startTask(goal: String) {
+    fun startTask(goal: String, extraPackages: Set<String> = emptySet()) {
         val cleanGoal = goal.trim()
         if (cleanGoal.isBlank()) return
         val current = HandsModeStateHolder.state.value
@@ -67,7 +68,7 @@ class HandsModeController(
             onSpeakBrief("Please enable Yuna Hands in Accessibility settings first.")
             return
         }
-        if (current.allowedPackages.isEmpty()) {
+        if ((current.allowedPackages + extraPackages).isEmpty()) {
             updateStateAndBubble {
                 it.copy(
                     status = HandsTaskStatus.ASKING_USER,
@@ -83,6 +84,9 @@ class HandsModeController(
         pendingConfirmDeferred = null
 
         onLogAction(ActionLogCategory.HANDS, "Hands task started", cleanGoal)
+        // Keep only the quick ball on screen while working
+        if (ballWasOnly == null) ballWasOnly = FloatingYunaStateHolder.state.value.isBallOnly
+        FloatingYunaService.setBallOnlyMode(context, true)
         updateStateAndBubble {
             it.copy(
                 status = HandsTaskStatus.RUNNING,
@@ -103,6 +107,7 @@ class HandsModeController(
             try {
                 for (step in 1..HandsModeConstants.MAX_STEPS_PER_TASK) {
                     val stateNow = HandsModeStateHolder.state.value
+                    val allowed = stateNow.allowedPackages + extraPackages
                     if (!stateNow.enabled || stateNow.status == HandsTaskStatus.STOPPED) {
                         break
                     }
@@ -129,7 +134,7 @@ class HandsModeController(
                     }
                     if (!HandsModeSafetyPolicy.isPackageAllowedForHands(
                             packageName = snapshot.packageName,
-                            allowedPackages = stateNow.allowedPackages,
+                            allowedPackages = allowed,
                             ownPackageName = context.packageName
                         )
                     ) {
@@ -216,7 +221,7 @@ class HandsModeController(
                             currentStepText = enriched.reason
                         )
                     }
-                    val execResult = activeService.executeAction(enriched, stateNow.allowedPackages)
+                    val execResult = activeService.executeAction(enriched, allowed)
                     val resultText = execResult.getOrElse { err ->
                         val msg = err.message ?: "Action failed."
                         onLogAction(ActionLogCategory.HANDS, "Step $step failed", msg)
@@ -266,6 +271,7 @@ class HandsModeController(
         pendingConfirmDeferred?.complete(false)
         pendingConfirmDeferred = null
         onLogAction(ActionLogCategory.HANDS, "Hands mode stopped", reason)
+        cleanUpScreen()
         updateStateAndBubble {
             it.copy(
                 status = HandsTaskStatus.STOPPED,
@@ -292,10 +298,18 @@ class HandsModeController(
     fun release() {
         taskJob?.cancel()
         pendingConfirmDeferred?.cancel()
+        cleanUpScreen()
         mainHandler.post { overlay.hide() }
     }
 
+    private fun cleanUpScreen() {
+        YunaHandsAccessibilityService.instance?.hidePointer()
+        ballWasOnly?.let { FloatingYunaService.setBallOnlyMode(context, it) }
+        ballWasOnly = null
+    }
+
     private fun finishTask(status: HandsTaskStatus, message: String) {
+        cleanUpScreen()
         updateStateAndBubble {
             it.copy(
                 status = status,

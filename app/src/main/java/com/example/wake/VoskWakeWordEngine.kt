@@ -8,6 +8,7 @@ import kotlinx.coroutines.withContext
 import org.vosk.Model
 import org.vosk.Recognizer
 import java.io.File
+import java.util.zip.ZipInputStream
 
 /**
  * Wraps the on-device Vosk speech recognizer for offline wake-word spotting and
@@ -27,6 +28,54 @@ class VoskWakeWordEngine(private val context: Context) {
             val dir = modelDirectory(context)
             return dir.isDirectory && File(dir, "am").isDirectory && File(dir, "conf").isDirectory
         }
+
+        /** Unzips the model file exactly as downloaded from the Vosk website. */
+        suspend fun importModelFromZip(context: Context, zipUri: Uri): Result<Unit> =
+            withContext(Dispatchers.IO) {
+                val staging = File(context.applicationContext.filesDir, "vosk-import")
+                val result = runCatching {
+                    staging.deleteRecursively()
+                    staging.mkdirs()
+                    val root = staging.canonicalPath + File.separator
+                    var totalBytes = 0L
+                    val input = context.contentResolver.openInputStream(zipUri)
+                        ?: throw IllegalStateException("Could not open that file.")
+                    ZipInputStream(input.buffered()).use { zip ->
+                        val buffer = ByteArray(16 * 1024)
+                        while (true) {
+                            val entry = zip.nextEntry ?: break
+                            val target = File(staging, entry.name)
+                            if (!target.canonicalPath.startsWith(root)) continue
+                            if (entry.isDirectory) {
+                                target.mkdirs()
+                                continue
+                            }
+                            target.parentFile?.mkdirs()
+                            target.outputStream().use { output ->
+                                while (true) {
+                                    val read = zip.read(buffer)
+                                    if (read <= 0) break
+                                    totalBytes += read
+                                    if (totalBytes > MAX_IMPORT_BYTES) {
+                                        throw IllegalStateException("That model is too big. Use the small English model.")
+                                    }
+                                    output.write(buffer, 0, read)
+                                }
+                            }
+                        }
+                    }
+                    val found = staging.walkTopDown().maxDepth(3).firstOrNull {
+                        File(it, "am").isDirectory && File(it, "conf").isDirectory
+                    } ?: throw IllegalStateException("That is not a Vosk model .zip file.")
+                    val targetDir = modelDirectory(context)
+                    targetDir.deleteRecursively()
+                    if (!found.renameTo(targetDir)) {
+                        found.copyRecursively(targetDir, overwrite = true)
+                    }
+                }
+                staging.deleteRecursively()
+                result
+            }
 
         /**
          * Copies a user-selected Vosk model directory via zero-permission Storage Access Framework

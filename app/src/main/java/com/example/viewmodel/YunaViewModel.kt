@@ -209,6 +209,10 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         }
     )
 
+    init {
+        com.example.service.Skydive.starter = { goal, apps -> handsModeController.startTask(goal, apps) }
+    }
+
     private val _uiState = MutableStateFlow(YunaUiState())
     val uiState: StateFlow<YunaUiState> = _uiState.asStateFlow()
 
@@ -754,6 +758,29 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 return
             }
+        }
+
+        // Make the 3D Yuna act out what was asked
+        playRequestedGesture(text)
+
+        // "open X and ..." or "skydive ..." starts Hands mode straight from the chat
+        val taskReply = if (currentAtt == null) com.example.service.Skydive.handle(app, text, isLocked) else null
+        if (taskReply != null) {
+            val updated = stateBefore.messages +
+                ChatMessage(sender = MessageSender.USER, text = text) +
+                ChatMessage(sender = MessageSender.YUNA, text = taskReply, modelLabel = "On-device · Hands mode")
+            _uiState.update {
+                it.copy(
+                    isSleeping = false,
+                    messages = updated,
+                    aiState = AiResponseState.Idle,
+                    speechBubble = shortenBubble(taskReply)
+                )
+            }
+            viewModelScope.launch { prefsRepo.saveMessages(updated) }
+            scheduleSpeechBubbleHide()
+            if (stateBefore.voiceRepliesEnabled) voiceManager.speak(taskReply, YunaExpression.HAPPY)
+            return
         }
 
         // Offline device commands (time, battery, torch, timers, alarms, reminders, media)
@@ -3622,6 +3649,29 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun playRequestedGesture(text: String) {
+        val words = text.lowercase().split(Regex("[^a-z]+")).filter { it.isNotEmpty() }
+        if (!_uiState.value.vrmState.useVrmMode || words.size > 7) return
+        val gesture = when {
+            "wave" in words -> "wave"
+            "dance" in words -> "dance"
+            "jump" in words -> "jump"
+            "cheer" in words || "clap" in words -> "happy"
+            "think" in words && words.size <= 3 -> "thinking"
+            else -> return
+        }
+        _uiState.update {
+            it.copy(
+                vrmState = it.vrmState.copy(
+                    pendingCommand = VrmBridgeCommand.PlayMotion(
+                        motionId = gesture,
+                        seq = commandSeq.incrementAndGet()
+                    )
+                )
+            )
+        }
+    }
+
     fun requestMotion(motion: YunaMotion) {
         val currentVrm = _uiState.value.vrmState
         val isLoaded = currentVrm.loadedMotions.contains(motion.id)
@@ -4636,7 +4686,7 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         val app = getApplication<Application>()
         showSnack("Importing Vosk offline model…")
         viewModelScope.launch {
-            val res = VoskWakeWordEngine.importModelFromTree(app, treeUri)
+            val res = VoskWakeWordEngine.importModelFromZip(app, treeUri)
             res.fold(
                 onSuccess = {
                     _uiState.update { it.copy(voskModelInstalled = true) }
@@ -7034,6 +7084,7 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         musicSynth.stop()
+        com.example.service.Skydive.starter = null
         WatchWithMeManager.onSpeakReply = null
         WatchWithMeManager.onNotesSavedToMemory = null
         clearPendingOneShotBitmap()
