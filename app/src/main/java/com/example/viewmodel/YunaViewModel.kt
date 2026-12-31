@@ -15,6 +15,7 @@ import android.util.Base64
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.isActive
 import com.example.BuildConfig
 import com.example.data.AiKeyStore
 import com.example.data.AiProviderClient
@@ -6861,6 +6862,54 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         appendLine("]")
         appendLine("Now answer the user's request clearly and concisely using the result above (do NOT emit another <connector_call> tag).")
         append("User message: ").append(userMessage)
+    }
+
+    // ---- Music Studio ----
+
+    fun setMusicStudioVisible(visible: Boolean) {
+        recordUserActivity(wakeIfSleeping = false)
+        _uiState.update { it.copy(showMusicStudio = visible) }
+    }
+
+    fun selectMusicGenre(genre: MusicGenre) {
+        val current = _uiState.value.musicStudio
+        val tempo = genre.defaultTempo
+        _uiState.update {
+            it.copy(
+                musicStudio = it.musicStudio.copy(
+                    genre = genre,
+                    tempoBpm = tempo,
+                    currentTrackTitle = "${genre.label} Theme"
+                )
+            )
+        }
+        if (current.isPlaying) {
+            val updated = _uiState.value.musicStudio
+            musicSynth.start(
+                viewModelScope,
+                updated.genre,
+                updated.tempoBpm,
+                updated.isDuckingForSpeech,
+                updated.masterVolume
+            )
+        }
+    }
+
+    fun playMusic() {
+        val studio = _uiState.value.musicStudio
+        musicSynth.start(
+            viewModelScope,
+            studio.genre,
+            studio.tempoBpm,
+            studio.isDuckingForSpeech,
+            studio.masterVolume
+        )
+        _uiState.update { it.copy(musicStudio = it.musicStudio.copy(isPlaying = true)) }
+    }
+
+    fun stopMusic() {
+        musicSynth.stop()
+        _uiState.update { it.copy(musicStudio = it.musicStudio.copy(isPlaying = false)) }
     }
 
     // ---- Streaming Studio (HD Game Streaming & RTMP) ----
