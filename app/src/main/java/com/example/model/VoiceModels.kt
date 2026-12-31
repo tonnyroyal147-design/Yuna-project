@@ -259,6 +259,40 @@ object VoicePresets {
         piperVoice = voice
     )
 
+    fun toUserVoiceProfile(voice: UserVoiceProfile): VoiceProfile = if (voice.isClonedOnline) {
+        VoiceProfile(
+            id = "eleven:${voice.elevenVoiceId}",
+            name = "${voice.name} (My Voice)",
+            source = VoiceSource.ELEVEN_LABS,
+            localeLabel = "Cloned • Multilingual",
+            description = "Your cloned ElevenLabs voice (${formatDuration(voice.durationSec)})",
+            supportsStyle = true,
+            isBuiltIn = false,
+            elevenVoiceId = voice.elevenVoiceId,
+            isNetworkRequired = true
+        )
+    } else {
+        VoiceProfile(
+            id = "myvoice:${voice.id}",
+            name = "${voice.name} (My Voice)",
+            source = VoiceSource.PHONE,
+            localeLabel = buildString {
+                append("Calibrated")
+                if (voice.estimatedPitchHz != null) {
+                    append(" • ${voice.estimatedPitchHz.toInt()} Hz")
+                }
+            },
+            description = "Local pitch calibration from your sample (${formatDuration(voice.durationSec)}). Add ElevenLabs key for full neural cloning.",
+            supportsStyle = true,
+            isBuiltIn = false
+        )
+    }
+
+    fun formatDuration(seconds: Float): String {
+        val total = seconds.toInt().coerceAtLeast(0)
+        return "${total / 60}:${(total % 60).toString().padStart(2, '0')}"
+    }
+
     fun formatMegabytes(bytes: Long): String {
         val mb = bytes / (1024.0 * 1024.0)
         return if (mb >= 1.0) String.format("%.1f MB", mb) else "${(bytes / 1024L).coerceAtLeast(1L)} KB"
@@ -271,6 +305,11 @@ data class VoiceSettingsState(
     val speed: Float = 1.0f,
     val pitch: Float = 1.0f,
     val stylePrompt: String = "soft, cheerful, calm",
+    val autoSwitchLanguage: Boolean = true,
+    val preferredLanguageTag: String = "auto",
+    val userVoiceProfiles: List<UserVoiceProfile> = emptyList(),
+    val isRecordingVoiceSample: Boolean = false,
+    val isCloningVoice: Boolean = false,
     val installedEngines: List<PhoneTtsEngineInfo> = emptyList(),
     val phoneVoices: List<VoiceProfile> = emptyList(),
     val importedPiperVoices: List<ImportedPiperVoice> = emptyList(),
@@ -282,15 +321,24 @@ data class VoiceSettingsState(
     val isImportingPiper: Boolean = false,
     val importStatusMessage: String? = null,
     val importErrorMessage: String? = null,
-    val lastFallbackNotice: String? = null
+    val lastFallbackNotice: String? = null,
+    val offlineReadinessBadge: String? = null,
+    val offlineReadinessMessage: String? = null,
+    val offlineReadinessReady: Boolean? = null
 ) {
+    fun visibleUserVoiceProfiles(): List<VoiceProfile> =
+        userVoiceProfiles.map { VoicePresets.toUserVoiceProfile(it) }
+
     fun visibleGeminiVoices(): List<VoiceProfile> =
         VoicePresets.geminiVoices.filterNot { it.id in hiddenVoiceIds }
 
     fun visibleElevenVoices(): List<VoiceProfile> {
         val builtIn = VoicePresets.elevenLabsVoices.filterNot { it.id in hiddenVoiceIds }
+        val cloned = userVoiceProfiles
+            .filter { it.isClonedOnline }
+            .map { VoicePresets.toUserVoiceProfile(it) }
         val customId = elevenLabsCustomVoiceId.trim()
-        return if (customId.isNotBlank()) {
+        val withCustom = if (customId.isNotBlank()) {
             val customProfile = VoiceProfile(
                 id = "eleven:$customId",
                 name = elevenLabsCustomVoiceName.trim().ifBlank { "Custom ElevenLabs" },
@@ -302,10 +350,15 @@ data class VoiceSettingsState(
                 elevenVoiceId = customId,
                 isNetworkRequired = true
             )
-            if (builtIn.any { it.id == customProfile.id }) builtIn else listOf(customProfile) + builtIn
+            if (builtIn.any { it.id == customProfile.id } || cloned.any { it.id == customProfile.id }) {
+                builtIn
+            } else {
+                listOf(customProfile) + builtIn
+            }
         } else {
             builtIn
         }
+        return cloned + withCustom
     }
 
     fun visiblePhoneVoices(): List<VoiceProfile> {
@@ -318,7 +371,7 @@ data class VoiceSettingsState(
         importedPiperVoices.map { VoicePresets.toPiperProfile(it) }
 
     fun resolveSelectedProfile(): VoiceProfile {
-        val all = visiblePhoneVoices() + visibleGeminiVoices() + visibleElevenVoices() + allPiperProfiles()
+        val all = visibleUserVoiceProfiles() + visiblePhoneVoices() + visibleGeminiVoices() + visibleElevenVoices() + allPiperProfiles()
         return all.firstOrNull { it.id == selectedVoiceId }
             ?: VoicePresets.geminiVoices.firstOrNull { it.id == selectedVoiceId }
             ?: VoicePresets.elevenLabsVoices.firstOrNull { it.id == selectedVoiceId }

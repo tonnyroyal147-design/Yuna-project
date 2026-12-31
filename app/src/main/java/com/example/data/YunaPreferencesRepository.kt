@@ -15,6 +15,9 @@ import com.example.model.AiBrainMode
 import com.example.model.AiModelsState
 import com.example.model.AiProvider
 import com.example.model.AiProviderConfig
+import com.example.model.CallAssistantMode
+import com.example.model.CallAssistantState
+import com.example.model.CallEventLog
 import com.example.model.ChatMessage
 import com.example.model.ConnectorKind
 import com.example.model.ConnectorToolSchema
@@ -27,6 +30,7 @@ import com.example.model.MessageSender
 import com.example.model.MoodCheckInState
 import com.example.model.MoodEntry
 import com.example.model.OutreachLead
+import com.example.model.UserVoiceProfile
 import com.example.model.YunaAccessory
 import com.example.model.YunaMemory
 import com.example.model.YunaMode
@@ -37,6 +41,9 @@ import com.example.model.VoicePresets
 import com.example.model.VoiceSettingsState
 import com.example.model.YunaConnector
 import com.example.model.YunaRoom
+import com.example.service.BallPinnedShortcut
+import com.example.service.PinnedBallActionResolver
+import com.example.service.RecentBallTool
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
@@ -81,6 +88,10 @@ data class YunaStoredData(
     val overlayClimbObjects: Boolean = false,
     val ballOnRightEdge: Boolean = true,
     val ballPosYFraction: Float = 0.62f,
+    val bubbleDurationSeconds: Int = 30,
+    val bubbleOpacity: Float = 0.95f,
+    val pinnedBallShortcuts: List<String> = BallPinnedShortcut.DEFAULT_PINNED_IDS,
+    val recentBallTool: RecentBallTool? = null,
     val voiceSettings: VoiceSettingsState = VoiceSettingsState(),
     val startedOfflineInAuto: Boolean = false,
     val memoryRecords: List<MemoryRecord> = emptyList(),
@@ -94,7 +105,8 @@ data class YunaStoredData(
     val savedVrmFileName: String = "",
     val prefer2dYuna: Boolean = false,
     val connectors: List<YunaConnector> = emptyList(),
-    val includeWebConnectorsInSearch: Boolean = true
+    val includeWebConnectorsInSearch: Boolean = true,
+    val callAssistant: CallAssistantState = CallAssistantState()
 )
 
 class YunaPreferencesRepository(private val context: Context) {
@@ -137,6 +149,10 @@ class YunaPreferencesRepository(private val context: Context) {
         val OVERLAY_CLIMB_OBJECTS = booleanPreferencesKey("overlay_climb_objects")
         val BALL_ON_RIGHT_EDGE = booleanPreferencesKey("ball_on_right_edge")
         val BALL_POS_Y = floatPreferencesKey("ball_pos_y_fraction")
+        val BALL_BUBBLE_DURATION_SEC = intPreferencesKey("ball_bubble_duration_sec")
+        val BALL_BUBBLE_OPACITY = floatPreferencesKey("ball_bubble_opacity")
+        val BALL_PINNED_SHORTCUTS = stringPreferencesKey("ball_pinned_shortcuts_json")
+        val BALL_RECENT_TOOL = stringPreferencesKey("ball_recent_tool_json")
         val VOICE_SETTINGS_META = stringPreferencesKey("voice_settings_meta_json")
         val STARTED_OFFLINE_IN_AUTO = booleanPreferencesKey("started_offline_in_auto")
         val MEMORY_RECORDS = stringPreferencesKey("memory_records_json")
@@ -151,6 +167,7 @@ class YunaPreferencesRepository(private val context: Context) {
         val PREFER_2D_YUNA = booleanPreferencesKey("prefer_2d_yuna")
         val CONNECTORS_META = stringPreferencesKey("connectors_meta_json")
         val INCLUDE_WEB_CONNECTORS = booleanPreferencesKey("include_web_connectors_in_search")
+        val CALL_ASSISTANT_META = stringPreferencesKey("call_assistant_meta_json")
     }
 
     val storedData: Flow<YunaStoredData> = context.yunaDataStore.data.map { prefs ->
@@ -194,6 +211,11 @@ class YunaPreferencesRepository(private val context: Context) {
             overlayClimbObjects = prefs[Keys.OVERLAY_CLIMB_OBJECTS] ?: false,
             ballOnRightEdge = prefs[Keys.BALL_ON_RIGHT_EDGE] ?: true,
             ballPosYFraction = (prefs[Keys.BALL_POS_Y] ?: 0.62f).coerceIn(0f, 1f),
+            bubbleDurationSeconds = (prefs[Keys.BALL_BUBBLE_DURATION_SEC] ?: 30).coerceIn(5, 60),
+            bubbleOpacity = (prefs[Keys.BALL_BUBBLE_OPACITY] ?: 0.95f).coerceIn(0.35f, 1.0f),
+            pinnedBallShortcuts = PinnedBallActionResolver.decodePinnedIds(prefs[Keys.BALL_PINNED_SHORTCUTS])
+                ?: BallPinnedShortcut.DEFAULT_PINNED_IDS,
+            recentBallTool = RecentBallTool.fromJsonString(prefs[Keys.BALL_RECENT_TOOL]),
             voiceSettings = decodeVoiceSettings(prefs[Keys.VOICE_SETTINGS_META].orEmpty()),
             startedOfflineInAuto = prefs[Keys.STARTED_OFFLINE_IN_AUTO] ?: false,
             memoryRecords = decodeMemoryRecords(prefs[Keys.MEMORY_RECORDS].orEmpty()),
@@ -207,7 +229,8 @@ class YunaPreferencesRepository(private val context: Context) {
             savedVrmFileName = prefs[Keys.SAVED_VRM_FILE_NAME].orEmpty(),
             prefer2dYuna = prefs[Keys.PREFER_2D_YUNA] ?: false,
             connectors = decodeConnectors(prefs[Keys.CONNECTORS_META].orEmpty()),
-            includeWebConnectorsInSearch = prefs[Keys.INCLUDE_WEB_CONNECTORS] ?: true
+            includeWebConnectorsInSearch = prefs[Keys.INCLUDE_WEB_CONNECTORS] ?: true,
+            callAssistant = decodeCallAssistant(prefs[Keys.CALL_ASSISTANT_META].orEmpty())
         )
     }
 
@@ -456,6 +479,34 @@ class YunaPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun saveBubbleDurationSeconds(seconds: Int) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.BALL_BUBBLE_DURATION_SEC] = seconds.coerceIn(5, 60)
+        }
+    }
+
+    suspend fun saveBubbleOpacity(opacity: Float) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.BALL_BUBBLE_OPACITY] = opacity.coerceIn(0.35f, 1.0f)
+        }
+    }
+
+    suspend fun savePinnedBallShortcuts(ids: List<String>) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.BALL_PINNED_SHORTCUTS] = PinnedBallActionResolver.encodePinnedIds(ids)
+        }
+    }
+
+    suspend fun saveRecentBallTool(tool: RecentBallTool?) {
+        context.yunaDataStore.edit { prefs ->
+            if (tool == null) {
+                prefs.remove(Keys.BALL_RECENT_TOOL)
+            } else {
+                prefs[Keys.BALL_RECENT_TOOL] = tool.toJsonString()
+            }
+        }
+    }
+
     suspend fun saveOverlayPosition(xFraction: Float, yFraction: Float) {
         context.yunaDataStore.edit { prefs ->
             prefs[Keys.OVERLAY_POS_X] = xFraction.coerceIn(0f, 1f)
@@ -491,6 +542,12 @@ class YunaPreferencesRepository(private val context: Context) {
     suspend fun saveVoiceSettings(settings: VoiceSettingsState) {
         context.yunaDataStore.edit { prefs ->
             prefs[Keys.VOICE_SETTINGS_META] = encodeVoiceSettings(settings)
+        }
+    }
+
+    suspend fun saveCallAssistant(state: CallAssistantState) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.CALL_ASSISTANT_META] = encodeCallAssistant(state)
         }
     }
 
@@ -857,6 +914,22 @@ class YunaPreferencesRepository(private val context: Context) {
                     .put("dir", v.dirPath)
             )
         }
+        val userVoiceArr = JSONArray()
+        for (uv in s.userVoiceProfiles) {
+            userVoiceArr.put(
+                JSONObject()
+                    .put("id", uv.id)
+                    .put("name", uv.name)
+                    .put("path", uv.sampleFilePath)
+                    .put("dur", uv.durationSec.toDouble())
+                    .put("pitchHz", uv.estimatedPitchHz?.toDouble() ?: -1.0)
+                    .put("pitchFactor", uv.suggestedPitchFactor.toDouble())
+                    .put("speedFactor", uv.suggestedSpeedFactor.toDouble())
+                    .put("elevenVoiceId", uv.elevenVoiceId)
+                    .put("consent", uv.consentConfirmed)
+                    .put("ts", uv.createdAtMs)
+            )
+        }
         val hiddenArr = JSONArray()
         s.hiddenVoiceIds.forEach { hiddenArr.put(it) }
         return JSONObject()
@@ -865,10 +938,13 @@ class YunaPreferencesRepository(private val context: Context) {
             .put("speed", s.speed.toDouble())
             .put("pitch", s.pitch.toDouble())
             .put("stylePrompt", s.stylePrompt.take(160))
+            .put("autoSwitchLanguage", s.autoSwitchLanguage)
+            .put("preferredLanguageTag", s.preferredLanguageTag)
             .put("elevenCustomId", s.elevenLabsCustomVoiceId.take(80))
             .put("elevenCustomName", s.elevenLabsCustomVoiceName.take(60))
             .put("hiddenVoiceIds", hiddenArr)
             .put("piperVoices", piperArr)
+            .put("userVoices", userVoiceArr)
             .toString()
     }
 
@@ -906,18 +982,126 @@ class YunaPreferencesRepository(private val context: Context) {
                     }
                 }
             }
+            val userVoiceList = buildList {
+                o.optJSONArray("userVoices")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optJSONObject(i) ?: continue
+                        val id = item.optString("id")
+                        val path = item.optString("path")
+                        if (id.isNotBlank() && path.isNotBlank()) {
+                            val hz = item.optDouble("pitchHz", -1.0).toFloat()
+                            add(
+                                UserVoiceProfile(
+                                    id = id,
+                                    name = item.optString("name").ifBlank { "My Voice" },
+                                    sampleFilePath = path,
+                                    durationSec = item.optDouble("dur", 0.0).toFloat().coerceAtLeast(0f),
+                                    estimatedPitchHz = if (hz > 0f) hz else null,
+                                    suggestedPitchFactor = item.optDouble("pitchFactor", 1.0).toFloat().coerceIn(0.75f, 1.38f),
+                                    suggestedSpeedFactor = item.optDouble("speedFactor", 1.0).toFloat().coerceIn(0.75f, 1.35f),
+                                    elevenVoiceId = item.optString("elevenVoiceId"),
+                                    consentConfirmed = item.optBoolean("consent", false),
+                                    createdAtMs = item.optLong("ts", 0L)
+                                )
+                            )
+                        }
+                    }
+                }
+            }
             VoiceSettingsState(
                 selectedVoiceId = o.optString("selectedVoiceId").ifBlank { VoicePresets.PHONE_DEFAULT_ID },
                 selectedPhoneEngine = o.optString("selectedPhoneEngine"),
                 speed = o.optDouble("speed", 1.0).toFloat().coerceIn(0.6f, 1.6f),
                 pitch = o.optDouble("pitch", 1.0).toFloat().coerceIn(0.7f, 1.5f),
                 stylePrompt = o.optString("stylePrompt", "soft, cheerful, calm").take(160),
+                autoSwitchLanguage = o.optBoolean("autoSwitchLanguage", true),
+                preferredLanguageTag = o.optString("preferredLanguageTag", "auto").ifBlank { "auto" },
                 elevenLabsCustomVoiceId = o.optString("elevenCustomId"),
                 elevenLabsCustomVoiceName = o.optString("elevenCustomName"),
                 hiddenVoiceIds = hidden,
-                importedPiperVoices = piperList
+                importedPiperVoices = piperList,
+                userVoiceProfiles = userVoiceList
             )
         }.getOrDefault(VoiceSettingsState())
+    }
+
+    private fun encodeCallAssistant(s: CallAssistantState): String {
+        val logArr = JSONArray()
+        for (item in s.callLogs.take(30)) {
+            logArr.put(
+                JSONObject()
+                    .put("id", item.id)
+                    .put("ts", item.timestampMs)
+                    .put("label", item.callerLabel.take(80))
+                    .put("phone", item.phoneNumber.take(40))
+                    .put("lang", item.languageCode.take(16))
+                    .put("langName", item.languageName.take(40))
+                    .put("action", item.actionTaken.take(80))
+                    .put("greeting", item.greetingUsed.take(300))
+                    .put("platform", item.platform.take(32))
+                    .put("direction", item.direction.take(24))
+                    .put("relationship", item.relationship.take(60))
+                    .put("notes", item.notes.take(300))
+                    .put("memo", item.memoAudioPath.take(200))
+            )
+        }
+        return JSONObject()
+            .put("enabled", s.enabled)
+            .put("mode", s.mode.id)
+            .put("autoAnswer", s.autoAnswerEnabled)
+            .put("speaker", s.autoSpeakerphoneEnabled)
+            .put("autoLang", s.autoSwitchLanguage)
+            .put("langOverride", s.targetLanguageOverride)
+            .put("greeting", s.defaultGreeting.take(320))
+            .put("smsTemplate", s.smsFallbackTemplate.take(320))
+            .put("logs", logArr)
+            .toString()
+    }
+
+    private fun decodeCallAssistant(json: String): CallAssistantState {
+        if (json.isBlank()) return CallAssistantState()
+        return runCatching {
+            val o = JSONObject(json)
+            val logs = buildList {
+                o.optJSONArray("logs")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optJSONObject(i) ?: continue
+                        val id = item.optString("id")
+                        if (id.isNotBlank()) {
+                            add(
+                                CallEventLog(
+                                    id = id,
+                                    timestampMs = item.optLong("ts", 0L),
+                                    callerLabel = item.optString("label").ifBlank { "Caller" },
+                                    phoneNumber = item.optString("phone"),
+                                    languageCode = item.optString("lang").ifBlank { "en-US" },
+                                    languageName = item.optString("langName").ifBlank { "English" },
+                                    actionTaken = item.optString("action").ifBlank { "Notified" },
+                                    greetingUsed = item.optString("greeting"),
+                                    platform = item.optString("platform").ifBlank { "Phone" },
+                                    direction = item.optString("direction").ifBlank { "Incoming" },
+                                    relationship = item.optString("relationship"),
+                                    notes = item.optString("notes"),
+                                    memoAudioPath = item.optString("memo")
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+            val defaultState = CallAssistantState()
+            CallAssistantState(
+                enabled = o.optBoolean("enabled", false),
+                mode = CallAssistantMode.fromId(o.optString("mode")),
+                autoAnswerEnabled = o.optBoolean("autoAnswer", false),
+                autoSpeakerphoneEnabled = o.optBoolean("speaker", true),
+                autoSwitchLanguage = o.optBoolean("autoLang", true),
+                targetLanguageOverride = o.optString("langOverride", "auto").ifBlank { "auto" },
+                defaultGreeting = o.optString("greeting").ifBlank { defaultState.defaultGreeting },
+                smsFallbackTemplate = o.optString("smsTemplate").ifBlank { defaultState.smsFallbackTemplate },
+                callLogs = logs
+            )
+        }.getOrDefault(CallAssistantState())
     }
 
     private fun encodeMemoryRecords(records: List<MemoryRecord>): String {

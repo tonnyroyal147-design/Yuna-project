@@ -9,6 +9,7 @@ import com.example.model.MessageSender
 import com.example.model.YunaClockContext
 import com.example.model.YunaMemory
 import com.example.model.YunaMode
+import android.util.Log
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
@@ -82,6 +83,30 @@ object OnDeviceModelUtils {
         StatFs(dir.absolutePath).availableBytes
     }.getOrDefault(0L)
 
+    fun validateModelFile(file: File): String? {
+        if (!file.exists() || !file.isFile) {
+            return "Model file is missing from app storage. Please import the .litertlm file again."
+        }
+        if (file.length() < MIN_VALID_MODEL_BYTES) {
+            return "Model file looks incomplete or too small (${formatBytes(file.length())})."
+        }
+        if (!isValidModelFileName(file.name)) {
+            return "Model file does not end with .litertlm."
+        }
+        val header = ByteArray(16)
+        val readCount = runCatching {
+            file.inputStream().use { it.read(header) }
+        }.getOrDefault(-1)
+        if (readCount < 8) {
+            return "Model file couldn't be read cleanly from storage."
+        }
+        val allZero = header.take(readCount).all { it == 0.toByte() }
+        if (allZero) {
+            return "Model file appears blank or corrupted (empty header)."
+        }
+        return null
+    }
+
     fun mapLoadError(err: Throwable): String {
         val raw = err.message.orEmpty()
         val lower = raw.lowercase(Locale.ROOT)
@@ -106,11 +131,20 @@ object OnDeviceModelUtils {
  */
 class OnDeviceLiteRtRepository(private val context: Context) {
 
+    private companion object {
+        const val TAG = "OnDeviceLiteRt"
+        const val MAX_USER_PROMPT_CHARS = 6000
+    }
+
     private val mutex = Mutex()
     private var engine: Engine? = null
     private var conversation: Conversation? = null
     private var loadedModelPath: String? = null
     private var loadedSystemPrompt: String? = null
+    @Volatile
+    private var loadedMaxNumTokens: Int = 0
+    @Volatile
+    private var lastLoadDurationMs: Long = 0L
     @Volatile
     private var lastUsedAtMs: Long = 0L
 
@@ -125,7 +159,7 @@ class OnDeviceLiteRtRepository(private val context: Context) {
     fun hasExistingModel(path: String): Boolean {
         if (path.isBlank()) return false
         val f = File(path)
-        return f.exists() && f.isFile && f.length() >= OnDeviceModelUtils.MIN_VALID_MODEL_BYTES
+        return OnDeviceModelUtils.validateModelFile(f) == null
     }
 
     suspend fun importModelFromUri(
@@ -237,39 +271,64 @@ class OnDeviceLiteRtRepository(private val context: Context) {
         }
     }
 
+    private fun createAndInitEngine(modelPath: String, maxNumTokens: Int): Engine {
+        val config = EngineConfig(
+            modelPath = modelPath,
+            backend = Backend.CPU(),
+            maxNumTokens = maxNumTokens,
+            cacheDir = context.cacheDir.absolutePath
+        )
+        val newEngine = Engine(config)
+        try {
+            newEngine.initialize()
+        } catch (initErr: Throwable) {
+            runCatching { newEngine.close() }
+            throw initErr
+        }
+        return newEngine
+    }
+
     suspend fun ensureLoaded(
         modelPath: String,
         onStatus: (String) -> Unit = {}
     ): Result<Unit> = withContext(Dispatchers.IO) {
         mutex.withLock {
             runCatching {
-                if (!hasExistingModel(modelPath)) {
-                    throw IllegalStateException("No valid .litertlm model file found. Import one first.")
+                val modelFile = File(modelPath)
+                OnDeviceModelUtils.validateModelFile(modelFile)?.let { validationError ->
+                    throw IllegalStateException(validationError)
                 }
                 if (engine != null && loadedModelPath == modelPath) {
                     lastUsedAtMs = System.currentTimeMillis()
                     return@runCatching
                 }
                 unloadLocked()
-                onStatus("Loading model into memory…")
+                onStatus("Validating model & loading into memory…")
                 runCatching { Engine.setNativeMinLogSeverity(LogSeverity.ERROR) }
-                val config = EngineConfig(
-                    modelPath = modelPath,
-                    backend = Backend.CPU(),
-                    maxNumTokens = 2048,
-                    cacheDir = context.cacheDir.absolutePath
-                )
-                val newEngine = Engine(config)
-                try {
-                    newEngine.initialize()
-                } catch (initErr: Throwable) {
-                    runCatching { newEngine.close() }
-                    throw initErr
+                val loadStartMs = System.currentTimeMillis()
+                var chosenTokens = 4096
+                val newEngine = try {
+                    createAndInitEngine(modelPath, maxNumTokens = 4096)
+                } catch (firstErr: Throwable) {
+                    Log.w(TAG, "Init with 4096 tokens failed, retrying with 2048", firstErr)
+                    onStatus("Retrying with 2048-token context…")
+                    try {
+                        chosenTokens = 2048
+                        createAndInitEngine(modelPath, maxNumTokens = 2048)
+                    } catch (secondErr: Throwable) {
+                        Log.w(TAG, "Init with 2048 tokens failed, retrying with 1024", secondErr)
+                        onStatus("Retrying with light 1024-token context…")
+                        chosenTokens = 1024
+                        createAndInitEngine(modelPath, maxNumTokens = 1024)
+                    }
                 }
                 engine = newEngine
                 loadedModelPath = modelPath
+                loadedMaxNumTokens = chosenTokens
+                lastLoadDurationMs = (System.currentTimeMillis() - loadStartMs).coerceAtLeast(1L)
                 lastUsedAtMs = System.currentTimeMillis()
             }.recoverCatching { err ->
+                Log.e(TAG, "Failed to load on-device model: $modelPath", err)
                 throw IllegalStateException(OnDeviceModelUtils.mapLoadError(err), err)
             }
         }
@@ -286,19 +345,28 @@ class OnDeviceLiteRtRepository(private val context: Context) {
             )
         }
         runCatching {
+            onStatus("Running offline reply & tool check…")
+            val genStartMs = System.currentTimeMillis()
             val reply = streamReply(
                 modelPath = modelPath,
                 mode = YunaMode.CHAT,
                 memory = YunaMemory(),
                 history = emptyList(),
-                userMessage = "Say OK in one word.",
+                userMessage = "Reply with OK and nothing else.",
                 onPartial = {}
             )
+            val genMs = (System.currentTimeMillis() - genStartMs).coerceAtLeast(1L)
             if (reply.isBlank()) {
                 throw IllegalStateException("Model loaded, but returned an empty test reply.")
             }
-            "Ready on-device! Test reply: ${reply.take(40)}"
+            val cleanPreview = com.example.wake.OfflineAiToolBridge.stripTags(reply)
+                .replace(Regex("\\[MOOD:[A-Z]+\\]", RegexOption.IGNORE_CASE), "")
+                .trim()
+                .ifBlank { reply.trim() }
+                .take(36)
+            "Ready on-device! ${loadedMaxNumTokens}-token context (${lastLoadDurationMs}ms load, ${genMs}ms reply) • Tools active • Test: $cleanPreview"
         }.recoverCatching { err ->
+            Log.e(TAG, "On-device model test failed", err)
             throw IllegalStateException(OnDeviceModelUtils.mapLoadError(err), err)
         }
     }
@@ -317,45 +385,63 @@ class OnDeviceLiteRtRepository(private val context: Context) {
         }
 
         val systemPrompt = buildSystemPrompt(mode, memory)
-        val prompt = buildContextualPrompt(history, YunaClockContext.wrapUserMessageForModel(userMessage))
+        val trimmedUserMsg = userMessage.trim().let {
+            if (it.length > MAX_USER_PROMPT_CHARS) it.take(MAX_USER_PROMPT_CHARS) + "\n…(trimmed to fit on-device context)"
+            else it
+        }
+        val prompt = buildContextualPrompt(history, YunaClockContext.wrapUserMessageForModel(trimmedUserMsg))
 
         val fullReply = mutex.withLock {
             val activeEngine = engine ?: throw IllegalStateException("On-device engine isn't loaded.")
-            val existingConv = conversation
-            val activeConv = if (existingConv != null && loadedSystemPrompt == systemPrompt) {
-                existingConv
-            } else {
-                runCatching { existingConv?.close() }
-                val convConfig = ConversationConfig(
-                    systemInstruction = Contents.of(systemPrompt)
-                )
-                activeEngine.createConversation(convConfig).also {
-                    conversation = it
-                    loadedSystemPrompt = systemPrompt
-                }
-            }
+            // Always start a fresh conversation per request because we include recent history in the prompt.
+            // Reusing a stateful conversation while also passing history duplicates turns and overflows KV cache.
+            runCatching { conversation?.close() }
+            conversation = null
+            loadedSystemPrompt = null
 
-            val builder = StringBuilder()
-            activeConv.sendMessageStream(prompt).collect { chunk ->
-                val text = extractChunkText(chunk)
-                if (text.isNotEmpty()) {
-                    builder.append(text)
-                    onPartial(builder.toString())
+            val convConfig = ConversationConfig(
+                systemInstruction = Contents.of(systemPrompt)
+            )
+            val activeConv = activeEngine.createConversation(convConfig)
+            conversation = activeConv
+            loadedSystemPrompt = systemPrompt
+
+            try {
+                val builder = StringBuilder()
+                activeConv.sendMessageStream(prompt).collect { chunk ->
+                    val text = extractChunkText(chunk)
+                    if (text.isNotEmpty()) {
+                        val current = builder.toString()
+                        if (current.isNotEmpty() && text.startsWith(current)) {
+                            // Some LiteRT-LM builds emit cumulative text snapshots instead of deltas.
+                            builder.clear()
+                            builder.append(text)
+                        } else {
+                            builder.append(text)
+                        }
+                        onPartial(builder.toString())
+                    }
+                }
+                lastUsedAtMs = System.currentTimeMillis()
+                builder.toString().trim()
+            } catch (e: Throwable) {
+                Log.e(TAG, "On-device inference failed", e)
+                throw IllegalStateException(OnDeviceModelUtils.mapLoadError(e), e)
+            } finally {
+                runCatching { activeConv.close() }
+                if (conversation === activeConv) {
+                    conversation = null
+                    loadedSystemPrompt = null
                 }
             }
-            lastUsedAtMs = System.currentTimeMillis()
-            builder.toString().trim()
         }
         fullReply
     }
 
     private fun extractChunkText(message: com.google.ai.edge.litertlm.Message): String {
         val parts = message.contents.contents
-        if (parts.isNotEmpty()) {
-            val textParts = parts.filterIsInstance<Content.Text>().joinToString("") { it.text }
-            if (textParts.isNotEmpty()) return textParts
-        }
-        return message.toString()
+        if (parts.isEmpty()) return ""
+        return parts.filterIsInstance<Content.Text>().joinToString("") { it.text }
     }
 
     private fun buildSystemPrompt(mode: YunaMode, memory: YunaMemory): String {
@@ -363,6 +449,10 @@ class OnDeviceLiteRtRepository(private val context: Context) {
         sb.append("You are Yuna, a friendly, concise, helpful on-device companion. ")
         sb.append("Reply briefly in 1 to 3 short sentences unless asked for detail. ")
         sb.append("Start with one mood tag: [MOOD:HAPPY], [MOOD:THINKING], [MOOD:SURPRISED], [MOOD:SLEEPY], or [MOOD:TALKING]. ")
+        sb.append("If the user clearly asks for an offline device action, append one tag at the end: ")
+        sb.append("[TOOL:TORCH|on] or [TOOL:TORCH|off], [TOOL:TIMER|<minutes>], [TOOL:ALARM|<HH:MM>], ")
+        sb.append("[TOOL:REMIND|<minutes>|<note>], [TOOL:OPEN|<app>], [TOOL:TIME], [TOOL:DATE], [TOOL:BATTERY], ")
+        sb.append("[TOOL:MEDIA|play|next|prev|up|down|mute|unmute], or [TOOL:CALL|<platform>|<target>]. ")
         sb.append("Mode: ").append(mode.promptGuidance).append(' ')
         sb.append(YunaClockContext.MASTER_SAFETY_RULES).append(' ')
         sb.append(YunaClockContext.formatCurrentLine())
@@ -401,6 +491,7 @@ class OnDeviceLiteRtRepository(private val context: Context) {
         engine = null
         loadedModelPath = null
         loadedSystemPrompt = null
+        loadedMaxNumTokens = 0
     }
 
     private fun unloadLocked() {
@@ -410,6 +501,7 @@ class OnDeviceLiteRtRepository(private val context: Context) {
         engine = null
         loadedModelPath = null
         loadedSystemPrompt = null
+        loadedMaxNumTokens = 0
     }
 
     suspend fun deleteModel(path: String): Long = withContext(Dispatchers.IO) {

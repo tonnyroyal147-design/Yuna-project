@@ -44,6 +44,7 @@ import com.example.model.BrainRouteDecision
 import com.example.model.YunaMemory
 import com.example.wake.DeviceActionExecutor
 import com.example.wake.LockScreenGuard
+import com.example.wake.OfflineAiToolBridge
 import com.example.wake.OfflineCommandRouter
 import com.example.wake.VoskWakeWordEngine
 import com.example.wake.WakeWordDetectorCore
@@ -444,6 +445,8 @@ class WakeWordService : Service() {
         // Offline device commands work with zero internet (even in airplane mode).
         Skydive.handle(this, spoken, isLocked)?.let { return it }
 
+        com.example.wake.DirectChatCommandRouter.handle(this, spoken, isLocked)?.let { return it }
+
         val offlineCmd = OfflineCommandRouter.parse(spoken)
         if (offlineCmd != null) {
             return DeviceActionExecutor.executeOffline(
@@ -501,9 +504,19 @@ class WakeWordService : Service() {
                         userMessage = spoken,
                         onPartial = {}
                     )
-                    aiRepo.parseReplyTags(raw).cleanText.ifBlank { "I didn't get a reply. Try again in a moment." }
-                } catch (_: Exception) {
-                    "I couldn't run your on-device model right now. Open Yuna to check it."
+                    val toolOutcome = OfflineAiToolBridge.executeIfPresent(
+                        context = this@WakeWordService,
+                        rawReply = raw,
+                        prefsRepo = prefsRepo,
+                        isLocked = isLocked
+                    )
+                    aiRepo.parseReplyTags(toolOutcome.cleanReply).cleanText
+                        .ifBlank { "I didn't get a reply. Try again in a moment." }
+                } catch (e: Exception) {
+                    android.util.Log.e("WakeWordService", "On-device model failed", e)
+                    val reason = e.message?.takeIf { it.isNotBlank() }?.take(100)
+                    if (reason != null) "On-device model error: $reason"
+                    else "I couldn't run your on-device model right now. Open Yuna to check it."
                 } finally {
                     localRepo.unloadBlocking()
                 }

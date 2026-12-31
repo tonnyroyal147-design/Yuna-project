@@ -212,12 +212,13 @@ function sideSign(vrm) {
 }
 
 const CALM_POSE = {
-  leftShoulder: [0, 0, -0.05],
-  rightShoulder: [0, 0, 0.05],
-  leftUpperArm: [0.06, 0, -1.32],
-  rightUpperArm: [0.06, 0, 1.32],
-  leftLowerArm: [0, 0.08, -0.14],
-  rightLowerArm: [0, -0.08, 0.14],
+  leftShoulder: [0, 0, -0.04],
+  rightShoulder: [0, 0, 0.04],
+  // Slightly wider arm angle and gentle forward elbow bend so hands stay clearly outside coat sleeves
+  leftUpperArm: [0.08, 0.06, -1.16],
+  rightUpperArm: [0.08, -0.06, 1.16],
+  leftLowerArm: [0.06, 0.14, -0.22],
+  rightLowerArm: [0.06, -0.14, 0.22],
 };
 
 function setBone(vrm, name, x, y, z) {
@@ -258,36 +259,39 @@ function applyGesture(vrm, delta) {
     gestureTime += delta;
     const total = GESTURE_SECONDS[gesture];
     const t = gestureTime;
-    const w = THREE.MathUtils.clamp(Math.min(t / 0.3, (total - t) / 0.35), 0, 1);
+    const w = THREE.MathUtils.clamp(Math.min(t / 0.28, (total - t) / 0.35), 0, 1);
     const mix = (name, target) => {
       pose[name] = pose[name].map((v, i) => THREE.MathUtils.lerp(v, target[i], w));
     };
     if (gesture === 'wave') {
-      mix('rightUpperArm', [0, 0, -0.25]);
-      mix('rightLowerArm', [0, 0, -1.35 + Math.sin(t * 9) * 0.4]);
-      mix('head', [0, 0, -0.12]);
+      // Raise right upper arm outward & slightly forward, bend forearm upright and wave hand side-to-side
+      const sway = Math.sin(t * 8.5) * 0.28;
+      mix('rightShoulder', [0, 0, 0.14]);
+      mix('rightUpperArm', [0.18, 0.12, -0.32]);
+      mix('rightLowerArm', [0.22, -0.15, -1.25 + sway]);
+      mix('head', [0.02, -0.06, -0.10]);
     } else if (gesture === 'happy') {
-      mix('leftUpperArm', [0, 0, 0.75 + Math.sin(t * 10) * 0.15]);
-      mix('rightUpperArm', [0, 0, -0.75 - Math.sin(t * 10) * 0.15]);
-      mix('leftLowerArm', [0, 0, 0.5]);
-      mix('rightLowerArm', [0, 0, -0.5]);
+      mix('leftUpperArm', [0.12, 0, -0.62 - Math.sin(t * 10) * 0.12]);
+      mix('rightUpperArm', [0.12, 0, 0.62 + Math.sin(t * 10) * 0.12]);
+      mix('leftLowerArm', [0.12, 0.2, -0.45]);
+      mix('rightLowerArm', [0.12, -0.2, 0.45]);
       lift = Math.abs(Math.sin(t * 7)) * 0.05 * w;
     } else if (gesture === 'thinking') {
-      mix('rightUpperArm', [0, 0.35, 1.15]);
-      mix('rightLowerArm', [0, 2.25, 0]);
-      mix('head', [0.08, 0, 0.14]);
+      mix('rightUpperArm', [0.28, 0.32, 0.92]);
+      mix('rightLowerArm', [0.12, 1.95, 0.25]);
+      mix('head', [0.08, 0.04, 0.14]);
     } else if (gesture === 'dance') {
       const beat = Math.sin(t * 6);
-      mix('leftUpperArm', [0, 0, -0.35 + beat * 0.7]);
-      mix('rightUpperArm', [0, 0, 0.35 + beat * 0.7]);
-      mix('leftLowerArm', [0, -0.9, 0]);
-      mix('rightLowerArm', [0, 0.9, 0]);
+      mix('leftUpperArm', [0.1, 0, -0.68 + beat * 0.48]);
+      mix('rightUpperArm', [0.1, 0, 0.68 + beat * 0.48]);
+      mix('leftLowerArm', [0.1, -0.65, -0.35]);
+      mix('rightLowerArm', [0.1, 0.65, 0.35]);
       mix('head', [0, 0, beat * 0.14]);
       lift = Math.abs(Math.sin(t * 6)) * 0.035 * w;
     } else if (gesture === 'jump') {
       lift = Math.sin(Math.PI * Math.min(t / total, 1)) * 0.22;
-      mix('leftUpperArm', [0, 0, -0.55]);
-      mix('rightUpperArm', [0, 0, 0.55]);
+      mix('leftUpperArm', [0.1, 0, -0.58]);
+      mix('rightUpperArm', [0.1, 0, 0.58]);
     }
     if (t >= total) gesture = null;
   }

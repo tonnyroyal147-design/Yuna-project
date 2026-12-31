@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Cameraswitch
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Extension
@@ -69,6 +70,7 @@ import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -157,6 +159,7 @@ fun YunaChatPanel(
     onHintWordChain: () -> Unit,
     onAskTwentyQuestions: (String) -> Unit,
     onCloseGame: () -> Unit,
+    onMicClick: () -> Unit = onOpenTools,
     modifier: Modifier = Modifier
 ) {
     val extras = LocalYunaColors.current
@@ -471,124 +474,289 @@ fun YunaChatPanel(
                 }
             }
 
-            // Input Row: [+] [Screen Share] [Text Input] [Send]
+            // Compact Input Pill matching sketch: [ + | input | mic | ↑ ]
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                tonalElevation = 2.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                ) {
+                    IconButton(
+                        onClick = onTogglePlusMenu,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(
+                                if (state.showPlusMenu || state.liveCamera.isActive || state.pendingAttachment != null) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    Color.Transparent
+                                }
+                            )
+                            .testTag("chat_plus_button")
+                    ) {
+                        Icon(
+                            imageVector = if (state.showPlusMenu) Icons.Rounded.Close else Icons.Rounded.Add,
+                            contentDescription = stringResource(
+                                if (state.showPlusMenu) R.string.plus_menu_close_cd else R.string.plus_menu_open_cd
+                            ),
+                            tint = if (state.showPlusMenu) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+
+                    val displayPlaceholder = if (state.isListening) {
+                        state.partialTranscript.ifBlank { stringResource(R.string.input_placeholder_listening) }
+                    } else {
+                        stringResource(R.string.input_placeholder)
+                    }
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = {
+                            draft = it
+                            onUserTyping()
+                        },
+                        placeholder = {
+                            Text(
+                                text = displayPlaceholder,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(24.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            focusedBorderColor = Color.Transparent,
+                            unfocusedBorderColor = Color.Transparent
+                        ),
+                        textStyle = MaterialTheme.typography.bodyMedium,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = {
+                            if (draft.isNotBlank() || state.pendingAttachment != null) {
+                                onSendMessage(draft)
+                                draft = ""
+                            }
+                        }),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("chat_input")
+                    )
+
+                    IconButton(
+                        onClick = onMicClick,
+                        modifier = Modifier.testTag("chat_mic_button")
+                    ) {
+                        Icon(
+                            imageVector = if (state.isListening) Icons.Rounded.MicOff else Icons.Rounded.Mic,
+                            contentDescription = stringResource(R.string.action_voice_chat),
+                            tint = if (state.isListening) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    // Up-arrow Send button
+                    val canSend = (draft.isNotBlank() || state.pendingAttachment != null) &&
+                        state.aiState !is AiResponseState.Thinking
+                    IconButton(
+                        onClick = {
+                            if (draft.isNotBlank() || state.pendingAttachment != null) {
+                                onSendMessage(draft)
+                                draft = ""
+                            }
+                        },
+                        enabled = canSend,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(
+                                if (canSend) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest
+                            )
+                            .testTag("send_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowUp,
+                            contentDescription = stringResource(R.string.action_send),
+                            tint = if (canSend) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LivePulseIndicator(
+    color: Color,
+    isActive: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val pulse = rememberInfiniteTransition(label = "live_pulse")
+    val haloAlpha by pulse.animateFloat(
+        initialValue = 0.14f,
+        targetValue = 0.34f,
+        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+        label = "live_halo"
+    )
+    val dotAlpha by pulse.animateFloat(
+        initialValue = 0.65f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+        label = "live_dot"
+    )
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier.size(16.dp)
+    ) {
+        if (isActive) {
+            Box(
+                modifier = Modifier
+                    .size(16.dp)
+                    .alpha(haloAlpha)
+                    .clip(CircleShape)
+                    .background(color)
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .alpha(if (isActive) dotAlpha else 0.7f)
+                .clip(CircleShape)
+                .background(color)
+        )
+    }
+}
+
+@Composable
+private fun LiveStatusPill(
+    text: String,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = accentColor.copy(alpha = 0.12f),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.25f)),
+        modifier = modifier
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = accentColor,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+        )
+    }
+}
+
+@Composable
+private fun LiveStopPillButton(
+    text: String,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier
+) {
+    val errorColor = MaterialTheme.colorScheme.error
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+            .padding(horizontal = 2.dp, vertical = 6.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = errorColor.copy(alpha = 0.10f),
+            border = BorderStroke(1.dp, errorColor.copy(alpha = 0.22f))
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
             ) {
-                IconButton(
-                    onClick = onTogglePlusMenu,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(
-                            if (state.showPlusMenu || state.liveCamera.isActive || state.pendingAttachment != null) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant
-                            }
-                        )
-                        .testTag("chat_plus_button")
-                ) {
-                    Icon(
-                        imageVector = if (state.showPlusMenu) Icons.Rounded.Close else Icons.Rounded.Add,
-                        contentDescription = stringResource(
-                            if (state.showPlusMenu) R.string.plus_menu_close_cd else R.string.plus_menu_open_cd
-                        ),
-                        tint = if (state.showPlusMenu) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-
-                // Cute Screen Share button
-                IconButton(
-                    onClick = if (state.isSharingScreen) onStopScreenShare else onScreenShareClick,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(
-                            if (state.isSharingScreen) extras.mintPill else MaterialTheme.colorScheme.surfaceVariant
-                        )
-                        .testTag("screen_share_button")
-                ) {
-                    YunaScreenShareIcon(
-                        active = state.isSharingScreen,
-                        iconSize = 22.dp,
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-
-                // Text Input
-                val displayPlaceholder = if (state.isListening) {
-                    state.partialTranscript.ifBlank { stringResource(R.string.input_placeholder_listening) }
-                } else {
-                    stringResource(R.string.input_placeholder)
-                }
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = {
-                        draft = it
-                        onUserTyping()
-                    },
-                    placeholder = {
-                        Text(
-                            text = displayPlaceholder,
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(24.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = Color.Transparent
-                    ),
-                    textStyle = MaterialTheme.typography.bodyMedium,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = {
-                        if (draft.isNotBlank() || state.pendingAttachment != null) {
-                            onSendMessage(draft)
-                            draft = ""
-                        }
-                    }),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("chat_input")
+                Icon(
+                    imageVector = Icons.Rounded.StopCircle,
+                    contentDescription = null,
+                    tint = errorColor,
+                    modifier = Modifier.size(14.dp)
                 )
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = errorColor,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
 
-                // Send button
-                val canSend = (draft.isNotBlank() || state.pendingAttachment != null) &&
-                    state.aiState !is AiResponseState.Thinking
-                IconButton(
-                    onClick = {
-                        if (draft.isNotBlank() || state.pendingAttachment != null) {
-                            onSendMessage(draft)
-                            draft = ""
-                        }
-                    },
-                    enabled = canSend,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(
-                            if (canSend) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
-                        )
-                        .testTag("send_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Send,
-                        contentDescription = stringResource(R.string.action_send),
-                        tint = if (canSend) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
-                    )
+@Composable
+private fun LiveActionCircleIcon(
+    icon: ImageVector,
+    contentDescription: String,
+    isActive: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    tintOverride: Color? = null
+) {
+    IconButton(
+        onClick = onClick,
+        modifier = modifier.testTag(testTag)
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = if (isActive) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.9f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f)
+            },
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (isActive) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
                 }
+            ),
+            modifier = Modifier.size(34.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDescription,
+                    tint = tintOverride ?: if (isActive) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.size(17.dp)
+                )
             }
         }
     }
@@ -603,14 +771,11 @@ private fun WatchWithMeBanner(
     onStop: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val extras = LocalYunaColors.current
-    val pulse = rememberInfiniteTransition(label = "watch_pulse")
-    val dotAlpha by pulse.animateFloat(
-        initialValue = 0.4f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(750), RepeatMode.Reverse),
-        label = "watch_dot"
-    )
+    val accentColor = when {
+        watch.isPaused -> MaterialTheme.colorScheme.outline
+        watch.isOnlineMode -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.primary
+    }
     val label = when {
         watch.status == WatchConnectionStatus.RECONNECTING -> stringResource(R.string.watch_status_reconnecting)
         watch.isPaused -> stringResource(R.string.watch_status_paused)
@@ -620,43 +785,45 @@ private fun WatchWithMeBanner(
     }
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = extras.lavenderPill.copy(alpha = 0.78f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.95f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        tonalElevation = 2.dp,
         modifier = modifier
             .fillMaxWidth()
             .testTag("watch_active_banner")
     ) {
-        Column(
-            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 2.dp)
-        ) {
+        Column {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .alpha(if (watch.isPaused) 1f else dotAlpha)
-                        .clip(CircleShape)
-                        .background(
-                            when {
-                                watch.isPaused -> MaterialTheme.colorScheme.outline
-                                watch.isOnlineMode -> MaterialTheme.colorScheme.tertiary
-                                else -> MaterialTheme.colorScheme.primary
-                            }
-                        )
+                LivePulseIndicator(
+                    color = accentColor,
+                    isActive = !watch.isPaused
                 )
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        LiveStatusPill(
+                            text = if (watch.isPaused) "PAUSED" else "LIVE",
+                            accentColor = accentColor
+                        )
+                    }
                     Text(
                         text = stringResource(R.string.watch_notes_count, watch.sessionNotes.size),
                         style = MaterialTheme.typography.labelSmall,
@@ -664,50 +831,51 @@ private fun WatchWithMeBanner(
                         maxLines = 1
                     )
                 }
-                IconButton(
-                    onClick = onPauseResume,
-                    modifier = Modifier.testTag("watch_pause_resume_button")
-                ) {
-                    Icon(
-                        imageVector = if (watch.isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                        contentDescription = stringResource(
-                            if (watch.isPaused) R.string.watch_action_resume else R.string.watch_action_pause
-                        ),
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                IconButton(
-                    onClick = onToggleMute,
-                    modifier = Modifier.testTag("watch_mute_button")
-                ) {
-                    Icon(
-                        imageVector = if (watch.isMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
-                        contentDescription = stringResource(
-                            if (watch.isMuted) R.string.watch_action_unmute else R.string.watch_action_mute
-                        ),
-                        tint = if (watch.isMuted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                IconButton(
-                    onClick = onReconnect,
-                    modifier = Modifier.testTag("watch_reconnect_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = stringResource(R.string.watch_action_reconnect),
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                IconButton(
+                LiveStopPillButton(
+                    text = stringResource(R.string.notif_action_stop),
                     onClick = onStop,
-                    modifier = Modifier.testTag("watch_stop_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.StopCircle,
-                        contentDescription = stringResource(R.string.watch_action_stop),
-                        tint = MaterialTheme.colorScheme.error
-                    )
-                }
+                    testTag = "watch_stop_button"
+                )
+            }
+
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f)
+            )
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                LiveActionCircleIcon(
+                    icon = if (watch.isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                    contentDescription = stringResource(
+                        if (watch.isPaused) R.string.watch_action_resume else R.string.watch_action_pause
+                    ),
+                    isActive = watch.isPaused,
+                    onClick = onPauseResume,
+                    testTag = "watch_pause_resume_button"
+                )
+                LiveActionCircleIcon(
+                    icon = if (watch.isMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
+                    contentDescription = stringResource(
+                        if (watch.isMuted) R.string.watch_action_unmute else R.string.watch_action_mute
+                    ),
+                    isActive = watch.isMuted,
+                    onClick = onToggleMute,
+                    testTag = "watch_mute_button",
+                    tintOverride = if (watch.isMuted) MaterialTheme.colorScheme.error else null
+                )
+                LiveActionCircleIcon(
+                    icon = Icons.Rounded.Refresh,
+                    contentDescription = stringResource(R.string.watch_action_reconnect),
+                    isActive = false,
+                    onClick = onReconnect,
+                    testTag = "watch_reconnect_button"
+                )
             }
         }
     }
@@ -720,87 +888,81 @@ private fun ScreenSharingBanner(
     onStop: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val extras = LocalYunaColors.current
-    val pulse = rememberInfiniteTransition(label = "rec_pulse")
-    val dotAlpha by pulse.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(750), RepeatMode.Reverse),
-        label = "dot"
-    )
+    val accentColor = MaterialTheme.colorScheme.error
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = extras.mintPill,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.4f)),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.95f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        tonalElevation = 2.dp,
         modifier = modifier.fillMaxWidth()
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 8.dp, top = 4.dp, bottom = 4.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(10.dp)
-                    .alpha(dotAlpha)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.secondary)
-            )
-            Text(
-                text = stringResource(R.string.screen_sharing_active),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            LivePulseIndicator(color = accentColor, isActive = true)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.weight(1f)
-            )
+            ) {
+                Text(
+                    text = stringResource(R.string.screen_sharing_active),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                LiveStatusPill(text = "LIVE", accentColor = accentColor)
+            }
             if (hasFrame) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(999.dp))
                         .clickable(onClick = onAskTips)
                         .testTag("ask_screen_tips_button")
+                        .padding(horizontal = 2.dp, vertical = 6.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "Tips",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "Tips",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
-            TextButton(
+            LiveStopPillButton(
+                text = stringResource(R.string.notif_action_stop),
                 onClick = onStop,
-                modifier = Modifier.testTag("stop_screen_share_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.StopCircle,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    text = stringResource(R.string.notif_action_stop),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.error
-                )
-            }
+                testTag = "stop_screen_share_button"
+            )
         }
     }
 }
@@ -1049,160 +1211,154 @@ private fun LiveCameraBanner(
     onStop: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val extras = LocalYunaColors.current
-    val pulse = rememberInfiniteTransition(label = "cam_pulse")
-    val dotAlpha by pulse.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse),
-        label = "cam_dot"
-    )
+    val accentColor = MaterialTheme.colorScheme.error
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = extras.pinkPill.copy(alpha = 0.85f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.95f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        tonalElevation = 2.dp,
         modifier = modifier
             .fillMaxWidth()
             .testTag("live_camera_banner")
     ) {
-        Column(modifier = Modifier.padding(vertical = 2.dp)) {
+        Column {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(start = 12.dp, end = 4.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 8.dp, top = 4.dp, bottom = 4.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .alpha(dotAlpha)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary)
-                )
-                Text(
-                    text = stringResource(
-                        if (lensFacing == CameraLensFacing.FRONT) R.string.live_cam_front_label else R.string.live_cam_back_label
-                    ),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                LivePulseIndicator(color = accentColor, isActive = true)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.weight(1f)
-                )
-                TextButton(
-                    onClick = onStop,
-                    modifier = Modifier.testTag("live_camera_stop_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.StopCircle,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
                     Text(
-                        text = stringResource(R.string.notif_action_stop),
+                        text = stringResource(
+                            if (lensFacing == CameraLensFacing.FRONT) R.string.live_cam_front_label else R.string.live_cam_back_label
+                        ),
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.error
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
+                    LiveStatusPill(text = "LIVE", accentColor = accentColor)
                 }
+                LiveStopPillButton(
+                    text = stringResource(R.string.notif_action_stop),
+                    onClick = onStop,
+                    testTag = "live_camera_stop_button"
+                )
             }
+
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f)
+            )
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp)
+                    .padding(start = 6.dp, end = 10.dp, top = 2.dp, bottom = 2.dp)
             ) {
-                // Continuous Awareness toggle
-                IconButton(
+                LiveActionCircleIcon(
+                    icon = Icons.Rounded.Visibility,
+                    contentDescription = "Toggle Continuous Awareness",
+                    isActive = continuousAwareness,
                     onClick = { onToggleContinuousAwareness(!continuousAwareness) },
-                    modifier = Modifier.testTag("live_camera_awareness_toggle")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Visibility,
-                        contentDescription = "Toggle Continuous Awareness",
-                        tint = if (continuousAwareness) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                    testTag = "live_camera_awareness_toggle"
+                )
 
-                // Proactive Voice Commentary toggle
                 if (continuousAwareness) {
-                    IconButton(
+                    LiveActionCircleIcon(
+                        icon = if (proactiveVoice) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+                        contentDescription = "Toggle Voice Commentary",
+                        isActive = proactiveVoice,
                         onClick = { onToggleProactiveVoice(!proactiveVoice) },
-                        modifier = Modifier.testTag("live_camera_voice_toggle")
-                    ) {
-                        Icon(
-                            imageVector = if (proactiveVoice) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
-                            contentDescription = "Toggle Voice Commentary",
-                            tint = if (proactiveVoice) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-
-                IconButton(
-                    onClick = onFlipCamera,
-                    modifier = Modifier.testTag("live_camera_flip_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Cameraswitch,
-                        contentDescription = stringResource(R.string.live_cam_flip),
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(20.dp)
+                        testTag = "live_camera_voice_toggle"
                     )
                 }
+
+                LiveActionCircleIcon(
+                    icon = Icons.Rounded.Cameraswitch,
+                    contentDescription = stringResource(R.string.live_cam_flip),
+                    isActive = false,
+                    onClick = onFlipCamera,
+                    testTag = "live_camera_flip_button"
+                )
 
                 Spacer(Modifier.weight(1f))
 
                 if (hasFrame) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .padding(end = 6.dp)
                             .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(999.dp))
                             .clickable(onClick = onAskView)
                             .testTag("live_camera_ask_button")
+                            .padding(horizontal = 2.dp, vertical = 6.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = "Look",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "Look",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // Proactive Observation Commentary
             if (continuousAwareness && latestCommentary.isNotBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.32f)
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Visibility,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(14.dp)
+                    )
                     Text(
-                        text = "👀 $latestCommentary",
+                        text = latestCommentary,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
@@ -1232,8 +1388,8 @@ private fun ChatPlusMenuTray(
     val extras = LocalYunaColors.current
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
         tonalElevation = 4.dp,
         modifier = modifier
             .fillMaxWidth()
@@ -1267,6 +1423,84 @@ private fun ChatPlusMenuTray(
                 }
             }
 
+            // Prominent Connectors entry directly visible without scrolling
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = if (activeConnectorsCount > 0) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                } else {
+                    MaterialTheme.colorScheme.surface
+                },
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (activeConnectorsCount > 0) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                    }
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable(onClick = onOpenTools)
+                    .testTag("plus_connectors")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Extension,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.plus_action_connectors),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (activeConnectorsCount > 0) {
+                                "$activeConnectorsCount active · Tap to manage"
+                            } else {
+                                stringResource(R.string.plus_action_connectors_sub)
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (activeConnectorsCount > 0) {
+                        LiveStatusPill(
+                            text = "$activeConnectorsCount",
+                            accentColor = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
@@ -1274,10 +1508,18 @@ private fun ChatPlusMenuTray(
                     .horizontalScroll(rememberScrollState())
             ) {
                 PlusActionTile(
-                    icon = Icons.Rounded.Face,
+                    icon = Icons.Rounded.Image,
+                    title = stringResource(R.string.plus_action_photo),
+                    subtitle = "Library & images",
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    onClick = onPickPhoto,
+                    tag = "plus_pick_photo"
+                )
+                PlusActionTile(
+                    icon = Icons.Rounded.PhotoCamera,
                     title = stringResource(R.string.plus_action_front_cam),
-                    subtitle = stringResource(R.string.plus_action_front_cam_sub),
-                    containerColor = if (liveCameraActive && liveCameraLens == CameraLensFacing.FRONT) {
+                    subtitle = "Camera & sketch",
+                    containerColor = if (liveCameraActive) {
                         extras.pinkPill
                     } else {
                         MaterialTheme.colorScheme.surface
@@ -1286,32 +1528,20 @@ private fun ChatPlusMenuTray(
                     tag = "plus_front_camera"
                 )
                 PlusActionTile(
-                    icon = Icons.Rounded.PhotoCamera,
-                    title = stringResource(R.string.plus_action_back_cam),
-                    subtitle = stringResource(R.string.plus_action_back_cam_sub),
-                    containerColor = if (liveCameraActive && liveCameraLens == CameraLensFacing.BACK) {
-                        extras.pinkPill
-                    } else {
-                        MaterialTheme.colorScheme.surface
-                    },
-                    onClick = onStartBackCamera,
-                    tag = "plus_back_camera"
-                )
-                PlusActionTile(
-                    icon = Icons.Rounded.Image,
-                    title = stringResource(R.string.plus_action_photo),
-                    subtitle = stringResource(R.string.plus_action_photo_sub),
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    onClick = onPickPhoto,
-                    tag = "plus_pick_photo"
-                )
-                PlusActionTile(
                     icon = Icons.Rounded.AttachFile,
                     title = stringResource(R.string.plus_action_all_files),
-                    subtitle = stringResource(R.string.plus_action_all_files_sub),
+                    subtitle = "Files & documents",
                     containerColor = MaterialTheme.colorScheme.surface,
                     onClick = onPickAnyFile,
                     tag = "plus_pick_file"
+                )
+                PlusActionTile(
+                    icon = Icons.Rounded.Videocam,
+                    title = "Audio & video",
+                    subtitle = "Media files",
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    onClick = onPickAnyFile,
+                    tag = "plus_pick_media"
                 )
             }
 
@@ -1322,17 +1552,9 @@ private fun ChatPlusMenuTray(
                     .horizontalScroll(rememberScrollState())
             ) {
                 PlusActionTile(
-                    icon = Icons.AutoMirrored.Rounded.ScreenShare,
-                    title = stringResource(R.string.plus_action_screen_share),
-                    subtitle = stringResource(R.string.plus_action_screen_share_sub),
-                    containerColor = if (isSharingScreen) extras.mintPill else MaterialTheme.colorScheme.surface,
-                    onClick = onScreenShare,
-                    tag = "plus_screen_share"
-                )
-                PlusActionTile(
                     icon = Icons.Rounded.LiveTv,
                     title = stringResource(R.string.plus_action_streaming),
-                    subtitle = stringResource(R.string.plus_action_streaming_sub),
+                    subtitle = "Video studio",
                     containerColor = extras.pinkPill.copy(alpha = 0.75f),
                     onClick = onOpenStreamingStudio,
                     tag = "plus_streaming"
@@ -1340,7 +1562,7 @@ private fun ChatPlusMenuTray(
                 PlusActionTile(
                     icon = Icons.Rounded.MusicNote,
                     title = stringResource(R.string.plus_action_music),
-                    subtitle = stringResource(R.string.plus_action_music_sub),
+                    subtitle = "Music studio",
                     containerColor = extras.mintPill.copy(alpha = 0.75f),
                     onClick = onOpenMusicStudio,
                     tag = "plus_music"
@@ -1360,18 +1582,6 @@ private fun ChatPlusMenuTray(
                     containerColor = extras.lavenderPill.copy(alpha = 0.72f),
                     onClick = onOpenKnowledge,
                     tag = "plus_knowledge"
-                )
-                PlusActionTile(
-                    icon = Icons.Rounded.Extension,
-                    title = stringResource(R.string.plus_action_connectors),
-                    subtitle = if (activeConnectorsCount > 0) {
-                        "$activeConnectorsCount active"
-                    } else {
-                        stringResource(R.string.plus_action_connectors_sub)
-                    },
-                    containerColor = if (activeConnectorsCount > 0) extras.lavenderPill else MaterialTheme.colorScheme.surface,
-                    onClick = onOpenTools,
-                    tag = "plus_connectors"
                 )
                 PlusActionTile(
                     icon = Icons.Rounded.Build,

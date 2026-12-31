@@ -2,6 +2,7 @@ package com.example
 
 import android.Manifest
 import android.app.Activity
+import android.app.role.RoleManager
 import android.appwidget.AppWidgetManager
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -52,9 +53,11 @@ import com.example.model.YunaRoom
 import com.example.model.YunaSkill
 import com.example.model.YunaTouchZone
 import com.example.model.YunaUiState
+import com.example.service.CallJournalDocumentStore
 import com.example.service.FloatingYunaService
 import com.example.service.FloatingYunaStateHolder
 import com.example.service.ScreenFrameHolder
+import com.example.ui.CallAndVoiceCloneActions
 import com.example.ui.YunaAiActions
 import com.example.ui.YunaAvatarActions
 import com.example.ui.YunaChatActions
@@ -76,6 +79,11 @@ class MainActivity : ComponentActivity() {
     private val viewModel: YunaViewModel by viewModels()
     private var pendingScreenShareRequest = false
     private var pendingCameraLensFacing: CameraLensFacing = CameraLensFacing.FRONT
+    private var pendingVoiceRecordName: String = "My Voice"
+    private var pendingVoiceRecordConsent: Boolean = false
+    private var pendingVoiceImportName: String = "My Voice"
+    private var pendingVoiceImportConsent: Boolean = false
+    private var pendingMemoCallId: String = ""
 
     private val micPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -263,6 +271,138 @@ class MainActivity : ComponentActivity() {
         viewModel.onUnknownAppsPermissionResult(AppUpdateClient.canInstallUnknownApps(this@MainActivity))
     }
 
+    private val voiceSampleRecordPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.startRecordingVoiceSample(pendingVoiceRecordName, pendingVoiceRecordConsent)
+        } else {
+            viewModel.showSnack("Microphone permission is needed to record your voice sample.")
+        }
+    }
+
+    private val voiceSampleImportLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importUserVoiceSample(uri, pendingVoiceImportName, pendingVoiceImportConsent)
+        }
+    }
+
+    private val callScreeningRoleLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { _ ->
+        viewModel.refreshCallAssistantPermissions()
+    }
+
+    private val callPermissionsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
+        viewModel.refreshCallAssistantPermissions()
+    }
+
+    private val callJournalExportLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("text/markdown")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportCallJournalToUri(uri)
+        }
+    }
+
+    private var pendingMemoDictationCallback: ((String) -> Unit)? = null
+
+    private data class PendingStreamStartRequest(
+        val rtmpUrl: String,
+        val streamKey: String,
+        val resolution: String,
+        val bitrate: Int,
+        val mic: Boolean,
+        val gameAudio: Boolean
+    )
+
+    private var pendingStreamStartRequest: PendingStreamStartRequest? = null
+
+    private val streamScreenCaptureLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val req = pendingStreamStartRequest
+        pendingStreamStartRequest = null
+        val data = result.data
+        if (req != null && result.resultCode == Activity.RESULT_OK && data != null) {
+            viewModel.startRealBroadcast(
+                projectionResultCode = result.resultCode,
+                projectionResultData = data,
+                rtmpUrl = req.rtmpUrl,
+                streamKey = req.streamKey,
+                resolution = req.resolution,
+                bitrate = req.bitrate,
+                mic = req.mic,
+                gameAudio = req.gameAudio
+            )
+        } else {
+            viewModel.showSnack("Screen capture permission cancelled.")
+        }
+    }
+
+    private val streamCameraPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val req = pendingStreamStartRequest
+        pendingStreamStartRequest = null
+        if (req != null && granted) {
+            viewModel.startRealBroadcast(
+                projectionResultCode = Activity.RESULT_CANCELED,
+                projectionResultData = null,
+                rtmpUrl = req.rtmpUrl,
+                streamKey = req.streamKey,
+                resolution = req.resolution,
+                bitrate = req.bitrate,
+                mic = req.mic,
+                gameAudio = req.gameAudio
+            )
+        } else {
+            viewModel.showSnack(getString(R.string.camera_permission_denied))
+        }
+    }
+
+    private val avatarFaceCamPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.toggleAvatarMaskFaceTracking(true)
+            viewModel.showSnack("Private RAM-only head tracking enabled — real face is never broadcast or saved.")
+        } else {
+            viewModel.toggleAvatarMaskFaceTracking(false)
+            viewModel.showSnack("Camera permission denied — avatar continues with voice lip-sync.")
+        }
+    }
+
+    private val streamMicPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val req = pendingStreamStartRequest ?: return@registerForActivityResult
+        if (!granted) {
+            viewModel.showSnack("Microphone denied — broadcasting video without mic audio.")
+        }
+        proceedWithStreamCaptureLaunch(req.copy(mic = req.mic && granted))
+    }
+
+    private val callMemoMicLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val pendingDictate = pendingMemoDictationCallback
+        pendingMemoDictationCallback = null
+        if (granted) {
+            if (pendingDictate != null) {
+                viewModel.startCallMemoDictation(pendingDictate)
+            } else if (pendingMemoCallId.isNotBlank()) {
+                viewModel.startCallMemoRecording(pendingMemoCallId)
+            }
+        } else {
+            viewModel.showSnack("Microphone permission is needed to record or dictate a call note memo.")
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -276,6 +416,40 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleLaunchExtras(intent)
+    }
+
+    private fun handleLaunchExtras(launchIntent: Intent?) {
+        if (launchIntent == null) return
+        if (launchIntent.getBooleanExtra(YunaWidgetProvider.EXTRA_OPEN_VOICE, false)) {
+            launchIntent.removeExtra(YunaWidgetProvider.EXTRA_OPEN_VOICE)
+            requestVoiceMicWithExplanation()
+        }
+        if (launchIntent.getBooleanExtra(YunaWidgetProvider.EXTRA_OPEN_TYPE, false)) {
+            launchIntent.removeExtra(YunaWidgetProvider.EXTRA_OPEN_TYPE)
+            viewModel.onUserTyping()
+        }
+        if (launchIntent.getBooleanExtra(YunaWidgetProvider.EXTRA_OPEN_REMINDERS, false)) {
+            launchIntent.removeExtra(YunaWidgetProvider.EXTRA_OPEN_REMINDERS)
+            viewModel.setRemindersSheetVisible(true)
+        }
+        if (launchIntent.getBooleanExtra(FloatingYunaService.EXTRA_REQUEST_READ_SCREEN, false)) {
+            launchIntent.removeExtra(FloatingYunaService.EXTRA_REQUEST_READ_SCREEN)
+            viewModel.requestReadScreen()
+        }
+        if (launchIntent.getBooleanExtra(FloatingYunaService.EXTRA_OPEN_CALL_ASSISTANT, false)) {
+            launchIntent.removeExtra(FloatingYunaService.EXTRA_OPEN_CALL_ASSISTANT)
+            viewModel.setCallAssistantScreenVisible(true)
+        }
+        if (launchIntent.getBooleanExtra(FloatingYunaService.EXTRA_OPEN_TOOLS, false)) {
+            launchIntent.removeExtra(FloatingYunaService.EXTRA_OPEN_TOOLS)
+            viewModel.setToolsSheetVisible(true)
+        }
+    }
+
     @Composable
     private fun YunaRoot() {
         val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -284,22 +458,7 @@ class MainActivity : ComponentActivity() {
         val actions = remember { buildUiActions() }
 
         LaunchedEffect(Unit) {
-            if (intent?.getBooleanExtra(YunaWidgetProvider.EXTRA_OPEN_VOICE, false) == true) {
-                intent.removeExtra(YunaWidgetProvider.EXTRA_OPEN_VOICE)
-                requestVoiceMicWithExplanation()
-            }
-            if (intent?.getBooleanExtra(YunaWidgetProvider.EXTRA_OPEN_TYPE, false) == true) {
-                intent.removeExtra(YunaWidgetProvider.EXTRA_OPEN_TYPE)
-                viewModel.onUserTyping()
-            }
-            if (intent?.getBooleanExtra(YunaWidgetProvider.EXTRA_OPEN_REMINDERS, false) == true) {
-                intent.removeExtra(YunaWidgetProvider.EXTRA_OPEN_REMINDERS)
-                viewModel.setRemindersSheetVisible(true)
-            }
-            if (intent?.getBooleanExtra(FloatingYunaService.EXTRA_REQUEST_READ_SCREEN, false) == true) {
-                intent.removeExtra(FloatingYunaService.EXTRA_REQUEST_READ_SCREEN)
-                viewModel.requestReadScreen()
-            }
+            handleLaunchExtras(intent)
         }
 
         LaunchedEffect(readScreenSeq) {
@@ -444,6 +603,9 @@ class MainActivity : ComponentActivity() {
             onOpenAppSettings = ::openAppInfoSettings,
             onOverlaySizeChange = viewModel::setOverlaySizeScale,
             onOverlayOpacityChange = viewModel::setOverlayOpacity,
+            onBubbleDurationChange = viewModel::setBubbleDurationSeconds,
+            onBubbleOpacityChange = viewModel::setBubbleOpacity,
+            onToggleBallPinnedShortcut = viewModel::toggleBallPinnedShortcut,
             onCalmModeChange = viewModel::toggleCalmMode,
             onClimbObjectsChange = viewModel::toggleClimbObjects,
             onOpenAccessibilitySettings = ::openAccessibilitySettings,
@@ -497,6 +659,7 @@ class MainActivity : ComponentActivity() {
             onImportPiperFolder = { piperFolderLauncher.launch(null) },
             onImportPiperZip = { piperZipLauncher.launch(arrayOf("application/zip", "application/octet-stream")) },
             onDismissVoiceFallbackNotice = viewModel::dismissVoiceFallbackNotice,
+            onRunOfflineVoiceTest = viewModel::runOfflineVoiceSelfTest,
             onSelectQuickProvider = viewModel::selectQuickProvider,
             onSelectHardProvider = viewModel::selectHardProvider,
             onUpdateProviderModelName = viewModel::updateProviderModelName,
@@ -523,7 +686,88 @@ class MainActivity : ComponentActivity() {
                 voskModelLauncher.launch(
                     arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")
                 )
-            }
+            },
+            callAndCloneActions = CallAndVoiceCloneActions(
+                onOpenCallAssistant = { viewModel.setCallAssistantScreenVisible(true) },
+                onCloseCallAssistant = { viewModel.setCallAssistantScreenVisible(false) },
+                onRequestScreeningRole = ::requestCallScreeningRole,
+                onRequestCallPermissions = ::requestCallAssistantPermissions,
+                onToggleCallEnabled = { enabled -> viewModel.updateCallAssistant { it.copy(enabled = enabled) } },
+                onSelectCallMode = { mode -> viewModel.updateCallAssistant { it.copy(mode = mode) } },
+                onToggleCallAutoAnswer = { enabled -> viewModel.updateCallAssistant { it.copy(autoAnswerEnabled = enabled) } },
+                onToggleCallSpeakerphone = { enabled -> viewModel.updateCallAssistant { it.copy(autoSpeakerphoneEnabled = enabled) } },
+                onToggleCallAutoLanguage = { enabled -> viewModel.updateCallAssistant { it.copy(autoSwitchLanguage = enabled) } },
+                onSelectCallLanguage = { tag -> viewModel.updateCallAssistant { it.copy(targetLanguageOverride = tag) } },
+                onUpdateCallGreeting = { text -> viewModel.updateCallAssistant { it.copy(defaultGreeting = text) } },
+                onUpdateCallSmsTemplate = { text -> viewModel.updateCallAssistant { it.copy(smsFallbackTemplate = text) } },
+                onTestCallGreeting = viewModel::testCallGreeting,
+                onClearCallLogs = viewModel::clearCallLogs,
+                onPlaceSocialCall = viewModel::placeSocialCall,
+                onExportCallJournal = {
+                    callJournalExportLauncher.launch(CallJournalDocumentStore.DOCUMENT_FILE_NAME)
+                },
+                onShareCallJournal = {
+                    CallJournalDocumentStore.createShareIntent(this@MainActivity)
+                        .onSuccess { shareIntent ->
+                            startActivity(Intent.createChooser(shareIntent, "Share Call Journal"))
+                        }
+                        .onFailure { err ->
+                            viewModel.showSnack(err.message ?: "Couldn't share Call Journal.")
+                        }
+                },
+                onSavePersonProfile = viewModel::saveCallerPersonProfile,
+                onDeletePersonProfile = viewModel::deleteCallerPersonProfile,
+                onUpdateCallEntryDetails = viewModel::updateCallEntryDetails,
+                onStartCallMemo = { callId ->
+                    pendingMemoCallId = callId
+                    if (ContextCompat.checkSelfPermission(
+                            this@MainActivity,
+                            Manifest.permission.RECORD_AUDIO
+                        ) == PackageManager.PERMISSION_GRANTED
+                    ) {
+                        viewModel.startCallMemoRecording(callId)
+                    } else {
+                        callMemoMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                },
+                onStopCallMemo = viewModel::stopCallMemoRecording,
+                onPlayCallMemo = viewModel::playCallMemo,
+                onDictateCallMemo = { onExtracted ->
+                    if (ContextCompat.checkSelfPermission(
+                            this@MainActivity,
+                            Manifest.permission.RECORD_AUDIO
+                        ) == PackageManager.PERMISSION_GRANTED
+                    ) {
+                        viewModel.startCallMemoDictation(onExtracted)
+                    } else {
+                        pendingMemoCallId = ""
+                        pendingMemoDictationCallback = onExtracted
+                        callMemoMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                },
+                onCancelMemoDictation = viewModel::cancelCallMemoDictation,
+                onLogCallMemoOnly = viewModel::logManualCallMemo,
+                onToggleVoiceAutoLanguage = viewModel::setVoiceAutoSwitchLanguage,
+                onSelectVoicePreferredLanguage = viewModel::setVoicePreferredLanguageTag,
+                onStartRecordVoiceSample = { name, consent ->
+                    pendingVoiceRecordName = name
+                    pendingVoiceRecordConsent = consent
+                    if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        viewModel.startRecordingVoiceSample(name, consent)
+                    } else {
+                        voiceSampleRecordPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                },
+                onStopRecordVoiceSample = viewModel::stopRecordingVoiceSample,
+                onImportVoiceSample = { name, consent ->
+                    pendingVoiceImportName = name
+                    pendingVoiceImportConsent = consent
+                    voiceSampleImportLauncher.launch(arrayOf("audio/*"))
+                },
+                onCloneVoiceOnline = viewModel::cloneUserVoiceOnline,
+                onPlayVoiceSample = viewModel::playUserVoiceSample,
+                onDeleteUserVoice = viewModel::deleteUserVoiceProfile
+            )
         ),
         library = YunaLibraryActions(
             onOpenMemory = { viewModel.setMemoryScreenVisible(true) },
@@ -575,7 +819,17 @@ class MainActivity : ComponentActivity() {
             onDeleteOutreachLead = viewModel::deleteOutreachLead,
             onOpenStreamingStudio = { viewModel.setStreamingStudioVisible(true) },
             onCloseStreamingStudio = { viewModel.setStreamingStudioVisible(false) },
-            onStartStream = viewModel::startStreaming,
+            onSelectStreamPlatform = viewModel::selectStreamPlatform,
+            onToggleStreamDestination = viewModel::toggleStreamDestination,
+            onSaveStreamDestinationConfig = viewModel::saveStreamDestinationConfig,
+            onTestStreamDestination = viewModel::testStreamDestination,
+            onSelectStreamCaptureSource = viewModel::selectStreamCaptureSource,
+            onSelectStreamOrientation = viewModel::selectStreamOrientation,
+            onOpenSocialLiveApp = viewModel::openSocialLiveApp,
+            onOpenSocialDashboard = viewModel::openSocialDashboard,
+            onConnectTwitchChat = viewModel::connectTwitchLiveChat,
+            onDisconnectTwitchChat = viewModel::disconnectTwitchLiveChat,
+            onStartStream = ::handleStartRealStreamRequest,
             onStopStream = viewModel::stopStreaming,
             onToggleStreamingOverlay = viewModel::toggleStreamingOverlay,
             onToggleGameCoachTips = viewModel::toggleGameCoachTips,
@@ -590,7 +844,15 @@ class MainActivity : ComponentActivity() {
             onStopMusic = viewModel::stopMusic,
             onGenerateAiMusicTheme = viewModel::generateAiMusicTheme,
             onToggleAdaptiveMusic = viewModel::toggleAdaptiveMusic,
-            onMusicVolumeChange = viewModel::setMusicVolume
+            onMusicVolumeChange = viewModel::setMusicVolume,
+            onToggleAvatarMask = { active -> viewModel.setAvatarMaskActive(active) },
+            onSelectAvatarPersona = viewModel::selectAvatarMaskPersona,
+            onSelectAvatarBackdrop = viewModel::selectAvatarMaskBackdrop,
+            onSelectAvatarExpression = viewModel::selectAvatarMaskExpression,
+            onToggleAvatarFaceTracking = ::handleToggleAvatarFaceTracking,
+            onOpenAvatarStage = { viewModel.setAvatarStageScreenVisible(true) },
+            onCloseAvatarStage = { viewModel.setAvatarStageScreenVisible(false) },
+            onPinFloatingAvatarForCall = ::handlePinFloatingAvatarForCall
         ),
         tools = YunaToolsActions(
             onOpenTools = { viewModel.setToolsSheetVisible(true) },
@@ -636,6 +898,122 @@ class MainActivity : ComponentActivity() {
             }
         }
         launchScreenCapturePrompt(screenShareLauncher)
+    }
+
+    private fun handleStartRealStreamRequest(
+        rtmpUrl: String,
+        streamKey: String,
+        resolution: String,
+        bitrate: Int,
+        mic: Boolean,
+        gameAudio: Boolean
+    ) {
+        val current = viewModel.uiState.value.streaming
+        val targets = viewModel.buildSimulcastTargets(current.selectedPlatform, rtmpUrl, streamKey)
+        if (targets.isEmpty()) {
+            viewModel.showSnack("Enter a valid RTMP/RTMPS URL and Stream Key for ${current.selectedPlatform.displayName}.")
+            return
+        }
+        val req = PendingStreamStartRequest(
+            rtmpUrl = rtmpUrl,
+            streamKey = streamKey,
+            resolution = resolution,
+            bitrate = bitrate,
+            mic = mic,
+            gameAudio = gameAudio
+        )
+        pendingStreamStartRequest = req
+        if (mic && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            streamMicPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        proceedWithStreamCaptureLaunch(req)
+    }
+
+    private fun proceedWithStreamCaptureLaunch(req: PendingStreamStartRequest) {
+        val captureSource = viewModel.uiState.value.streaming.captureSource
+        if (captureSource == com.example.model.StreamCaptureSource.AVATAR_VTUBER) {
+            pendingStreamStartRequest = null
+            if (com.example.model.AvatarMaskStateHolder.state.value.faceTrackingEnabled &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED
+            ) {
+                viewModel.toggleAvatarMaskFaceTracking(false)
+                viewModel.showSnack("Starting VTuber Avatar Cam with voice lip-sync (camera permission not granted).")
+            }
+            viewModel.setAvatarMaskActive(active = true, forStream = true)
+            viewModel.startRealBroadcast(
+                projectionResultCode = Activity.RESULT_CANCELED,
+                projectionResultData = null,
+                rtmpUrl = req.rtmpUrl,
+                streamKey = req.streamKey,
+                resolution = req.resolution,
+                bitrate = req.bitrate,
+                mic = req.mic,
+                gameAudio = false
+            )
+            return
+        }
+        if (captureSource.requiresCamera) {
+            val hasCamera = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.CAMERA
+            ) == PackageManager.PERMISSION_GRANTED
+            if (hasCamera) {
+                pendingStreamStartRequest = null
+                viewModel.startRealBroadcast(
+                    projectionResultCode = Activity.RESULT_CANCELED,
+                    projectionResultData = null,
+                    rtmpUrl = req.rtmpUrl,
+                    streamKey = req.streamKey,
+                    resolution = req.resolution,
+                    bitrate = req.bitrate,
+                    mic = req.mic,
+                    gameAudio = req.gameAudio
+                )
+            } else {
+                pendingStreamStartRequest = req
+                streamCameraPermLauncher.launch(Manifest.permission.CAMERA)
+            }
+        } else {
+            pendingStreamStartRequest = req
+            launchScreenCapturePrompt(streamScreenCaptureLauncher)
+        }
+    }
+
+    private fun handleToggleAvatarFaceTracking(enabled: Boolean) {
+        if (!enabled) {
+            viewModel.toggleAvatarMaskFaceTracking(false)
+            return
+        }
+        val hasCamera = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasCamera) {
+            viewModel.toggleAvatarMaskFaceTracking(true)
+        } else {
+            avatarFaceCamPermLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    private fun handlePinFloatingAvatarForCall() {
+        if (!FloatingYunaService.hasOverlayAccess(this)) {
+            viewModel.setAvatarMaskActive(active = true, forCalls = true)
+            android.app.AlertDialog.Builder(this)
+                .setTitle(R.string.floating_permission_explain_title)
+                .setMessage(R.string.floating_permission_explain_body)
+                .setPositiveButton(R.string.floating_permission_continue) { _, _ ->
+                    val intent = Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:$packageName")
+                    )
+                    runCatching { overlayPermissionLauncher.launch(intent) }
+                }
+                .setNegativeButton(R.string.floating_permission_cancel, null)
+                .show()
+            return
+        }
+        viewModel.pinFloatingAvatarForCall()
     }
 
     private fun handleOpenReminders() {
@@ -825,6 +1203,31 @@ class MainActivity : ComponentActivity() {
                 ballOnly = !com.example.service.WatchWithMeManager.state.value.isActive
             )
         }
+        viewModel.refreshCallAssistantPermissions()
+    }
+
+    private fun requestCallScreeningRole() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val rm = getSystemService(RoleManager::class.java)
+            if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING)) {
+                val intent = rm.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING)
+                runCatching { callScreeningRoleLauncher.launch(intent) }
+                    .onFailure { viewModel.showSnack("Couldn't open Call Screening settings.") }
+            } else {
+                viewModel.showSnack("Call Screening role isn't available on this device.")
+            }
+        } else {
+            viewModel.showSnack("Call Screening requires Android 10 or newer.")
+        }
+    }
+
+    private fun requestCallAssistantPermissions() {
+        callPermissionsLauncher.launch(
+            arrayOf(
+                Manifest.permission.ANSWER_PHONE_CALLS,
+                Manifest.permission.READ_PHONE_STATE
+            )
+        )
     }
 
     private fun requestPinYunaWidget() {
@@ -895,35 +1298,6 @@ class MainActivity : ComponentActivity() {
         } else {
             copyDraftToClipboard(draft)
             viewModel.showSnack("No email app found — draft copied to clipboard instead.")
-        }
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        if (intent.getBooleanExtra(FloatingYunaService.EXTRA_REQUEST_READ_SCREEN, false)) {
-            intent.removeExtra(FloatingYunaService.EXTRA_REQUEST_READ_SCREEN)
-            viewModel.requestReadScreen()
-        }
-        if (intent.getBooleanExtra(YunaWidgetProvider.EXTRA_OPEN_TYPE, false)) {
-            intent.removeExtra(YunaWidgetProvider.EXTRA_OPEN_TYPE)
-            viewModel.onUserTyping()
-        }
-        if (intent.getBooleanExtra(YunaWidgetProvider.EXTRA_OPEN_REMINDERS, false)) {
-            intent.removeExtra(YunaWidgetProvider.EXTRA_OPEN_REMINDERS)
-            viewModel.setRemindersSheetVisible(true)
-        }
-        if (intent.getBooleanExtra(YunaWidgetProvider.EXTRA_OPEN_VOICE, false)) {
-            intent.removeExtra(YunaWidgetProvider.EXTRA_OPEN_VOICE)
-            val hasMic = ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.RECORD_AUDIO
-            ) == PackageManager.PERMISSION_GRANTED
-            if (hasMic) {
-                viewModel.toggleListening()
-            } else {
-                viewModel.showSnack(getString(R.string.permission_mic_denied))
-            }
         }
     }
 

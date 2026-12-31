@@ -66,7 +66,8 @@ fun YunaLiveCameraPreview(
     onFlipCamera: () -> Unit,
     onAskCameraView: () -> Unit,
     onStopCamera: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    gestureModifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -158,6 +159,9 @@ fun YunaLiveCameraPreview(
                 factory = { previewView },
                 modifier = Modifier.fillMaxSize()
             )
+
+            // Tap to swap, drag to move
+            Box(Modifier.fillMaxSize().then(gestureModifier))
 
             // Top badge & close button
             Row(

@@ -25,6 +25,7 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -42,9 +43,12 @@ import com.example.model.BrainRouteDecision
 import com.example.model.YunaMemory
 import com.example.wake.DeviceActionExecutor
 import com.example.wake.LockScreenGuard
+import com.example.wake.OfflineAiToolBridge
+import com.example.wake.OfflineCommand
 import com.example.wake.OfflineCommandRouter
 import kotlinx.coroutines.flow.first
 import kotlin.math.PI
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -191,16 +195,37 @@ object YunaBallGeometry {
         val itemScreenPositions = if (itemCount <= 0) {
             emptyList()
         } else {
-            // Fan strictly inward toward the screen center (leftward if anchored right, rightward if anchored left)
-            val startDeg = if (onRightEdge) 114.0 else -66.0
-            val endDeg = if (onRightEdge) 246.0 else 66.0
+            // Fan strictly inward toward the screen center (leftward if anchored right, rightward if anchored left).
+            // Widen arc & minimum radius smoothly when 5-6 items are shown so pinned buttons stay well spaced.
+            val startDeg = when {
+                itemCount <= 4 -> if (onRightEdge) 114.0 else -66.0
+                else -> if (onRightEdge) 100.0 else -80.0
+            }
+            val endDeg = when {
+                itemCount <= 4 -> if (onRightEdge) 246.0 else 66.0
+                else -> if (onRightEdge) 260.0 else 80.0
+            }
+            val stepRad = if (itemCount > 1) {
+                Math.toRadians((endDeg - startDeg) / (itemCount - 1))
+            } else {
+                0.0
+            }
+            val minNonOverlapRadius = if (itemCount > 4 && stepRad > 0.05) {
+                val minChord = itemSizePx + (pad / 2).coerceAtLeast(6)
+                ceil(minChord / (2.0 * sin(stepRad / 2.0))).toInt()
+            } else {
+                radiusPx
+            }
+            val effectiveRadius = maxOf(radiusPx, minNonOverlapRadius)
+                .coerceAtMost(((minOf(screenW, screenH) - itemSizePx) / 2).coerceAtLeast(radiusPx))
+
             List(itemCount) { idx ->
                 val frac = if (itemCount == 1) 0.5 else idx.toDouble() / (itemCount - 1)
                 val angleRad = Math.toRadians(startDeg + (endDeg - startDeg) * frac)
-                val ix = (ballCenterX + cos(angleRad) * radiusPx - itemSizePx / 2.0)
+                val ix = (ballCenterX + cos(angleRad) * effectiveRadius - itemSizePx / 2.0)
                     .roundToInt()
                     .coerceIn(pad.coerceAtMost(maxItemCoordW), (maxItemCoordW - pad).coerceAtLeast(0))
-                val iy = (ballCenterY + sin(angleRad) * radiusPx - itemSizePx / 2.0)
+                val iy = (ballCenterY + sin(angleRad) * effectiveRadius - itemSizePx / 2.0)
                     .roundToInt()
                     .coerceIn(pad.coerceAtMost(maxItemCoordH), (maxItemCoordH - pad).coerceAtLeast(0))
                 ix to iy
@@ -283,6 +308,22 @@ class YunaBallView(
         color = Color.parseColor("#F5EBFF")
     }
     private var lastGlowSize = 0
+    private val maskBadgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.parseColor("#00D9A5")
+    }
+    private val maskRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = Color.parseColor("#00F5C4")
+    }
+
+    var isAvatarMaskActive: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
 
     init {
         setBackgroundColor(Color.TRANSPARENT)
@@ -377,9 +418,18 @@ class YunaBallView(
             canvas.restoreToCount(save)
         }
 
-        // 3. Soft neon lavender ring + inner rim highlight
-        ringPaint.strokeWidth = ringStroke
-        canvas.drawCircle(cx, cy, avatarR, ringPaint)
+        // 3. Soft neon lavender ring + inner rim highlight (or emerald ring when Avatar Mask ON)
+        if (isAvatarMaskActive) {
+            maskRingPaint.strokeWidth = ringStroke * 1.15f
+            canvas.drawCircle(cx, cy, avatarR, maskRingPaint)
+            val dotR = dp(4.5f)
+            canvas.drawCircle(cx + avatarR * 0.68f, cy - avatarR * 0.68f, dotR, maskBadgePaint)
+            badgeBorderPaint.strokeWidth = dp(1.2f)
+            canvas.drawCircle(cx + avatarR * 0.68f, cy - avatarR * 0.68f, dotR, badgeBorderPaint)
+        } else {
+            ringPaint.strokeWidth = ringStroke
+            canvas.drawCircle(cx, cy, avatarR, ringPaint)
+        }
         innerHighlightPaint.strokeWidth = dp(0.8f)
         canvas.drawCircle(cx, cy, (avatarR - ringStroke * 0.65f).coerceAtLeast(1f), innerHighlightPaint)
 
@@ -481,59 +531,151 @@ class FloatingChatInputBar(
     sendCd: String,
     closeCd: String,
     onSend: (String) -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onPlusClick: () -> Unit = onClose,
+    onMicClick: () -> Unit = onClose,
+    pinnedActions: List<ResolvedBallAction> = emptyList(),
+    isScreenSharing: Boolean = ScreenFrameHolder.isSharing.value || ScreenFrameHolder.hasFrame.value,
+    onPinnedActionClick: (ResolvedBallAction) -> Unit = {}
 ) : LinearLayout(context) {
 
     val input: EditText
 
     init {
         orientation = VERTICAL
-        setPadding(dp(8f), dp(6f), dp(8f), dp(6f))
+        setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
         background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(22f).toFloat()
-            setColor(Color.argb(246, 38, 30, 56))
-            setStroke(dp(1.2f), Color.argb(175, 214, 184, 255))
+            cornerRadius = dp(24f).toFloat()
+            setColor(Color.argb(246, 32, 26, 48))
+            setStroke(dp(1.2f), Color.argb(165, 206, 178, 255))
         }
 
-        if (ScreenFrameHolder.isSharing.value || ScreenFrameHolder.hasFrame.value) {
+        // Clean minimal header + 1-tap pinned actions & screen awareness strip
+        val hasScreenChips = isScreenSharing
+        if (hasScreenChips || pinnedActions.isNotEmpty()) {
+            val statusLabel = TextView(context).apply {
+                text = if (isScreenSharing) {
+                    "Screen live · Tap an action or ask below"
+                } else {
+                    "Quick actions"
+                }
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                setTextColor(Color.argb(190, 214, 202, 240))
+                setPadding(dp(4f), 0, dp(4f), dp(4f))
+            }
+            addView(statusLabel)
+
+            val scroll = HorizontalScrollView(context).apply {
+                isHorizontalScrollBarEnabled = false
+            }
             val chipRow = LinearLayout(context).apply {
                 orientation = HORIZONTAL
-                setPadding(dp(6f), dp(2f), dp(6f), dp(6f))
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, 0, 0, dp(6f))
             }
-            val chips = listOf(
-                "✨ What's on screen?",
-                "📄 Summarize page",
-                "🔍 Explain this"
-            )
-            chips.forEach { chipText ->
+
+            fun addMinimalChip(
+                text: String,
+                highlighted: Boolean,
+                cd: String,
+                onClick: () -> Unit
+            ) {
                 val tv = TextView(context).apply {
-                    text = chipText
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                    setTextColor(Color.argb(240, 230, 215, 255))
-                    setPadding(dp(8f), dp(4f), dp(8f), dp(4f))
+                    this.text = text
+                    contentDescription = cd
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setTextColor(if (highlighted) Color.WHITE else Color.argb(240, 232, 222, 255))
+                    gravity = Gravity.CENTER
+                    minHeight = dp(48f)
+                    minimumHeight = dp(48f)
+                    setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
                     background = GradientDrawable().apply {
-                        cornerRadius = dp(12f).toFloat()
-                        setColor(Color.argb(90, 134, 96, 224))
-                        setStroke(dp(0.8f), Color.argb(120, 214, 184, 255))
+                        cornerRadius = dp(14f).toFloat()
+                        setColor(
+                            if (highlighted) Color.argb(140, 124, 88, 214)
+                            else Color.argb(85, 92, 76, 134)
+                        )
+                        setStroke(
+                            dp(1f),
+                            if (highlighted) Color.argb(190, 222, 198, 255)
+                            else Color.argb(115, 192, 174, 232)
+                        )
                     }
                     isClickable = true
-                    setOnClickListener {
-                        val prompt = chipText.substringAfter(" ")
-                        onSend(prompt)
-                    }
+                    isFocusable = true
+                    setOnClickListener { onClick() }
                 }
-                chipRow.addView(tv, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-                    marginEnd = dp(6f)
-                })
+                chipRow.addView(
+                    tv,
+                    LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                        marginEnd = dp(6f)
+                    }
+                )
             }
-            addView(chipRow)
+
+            pinnedActions.forEach { action ->
+                addMinimalChip(
+                    text = action.chipLabel,
+                    highlighted = action.kind == ResolvedBallActionKind.CALL_PERSON,
+                    cd = action.chipLabel,
+                    onClick = { onPinnedActionClick(action) }
+                )
+            }
+
+            if (isScreenSharing) {
+                listOf(
+                    "What's on screen?" to "What's on my screen?",
+                    "Summarize" to "Summarize what is on my screen briefly.",
+                    "Explain" to "Explain what is on my screen clearly."
+                ).forEach { (label, prompt) ->
+                    addMinimalChip(
+                        text = label,
+                        highlighted = label == "What's on screen?",
+                        cd = label,
+                        onClick = { onSend(prompt) }
+                    )
+                }
+            } else if (pinnedActions.none { it.kind == ResolvedBallActionKind.LOOK_SCREEN }) {
+                addMinimalChip(
+                    text = "Read screen",
+                    highlighted = false,
+                    cd = "Read screen",
+                    onClick = {
+                        onPinnedActionClick(
+                            ResolvedBallAction(
+                                id = "quick_look_screen",
+                                shortcutId = BallPinnedShortcut.READ_SCREEN.id,
+                                label = "Read screen",
+                                subtitle = "Capture",
+                                kind = ResolvedBallActionKind.LOOK_SCREEN
+                            )
+                        )
+                    }
+                )
+            }
+
+            scroll.addView(chipRow)
+            addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         }
 
+        // Compact sketch layout: [ + | input | mic | ↑ ]
         val row = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
+
+        val btnSize = dp(48f)
+        val plusBtn = TextView(context).apply {
+            text = "+"
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+            contentDescription = "Open Yuna tools"
+            background = circleRipple(Color.argb(90, 255, 255, 255))
+            setOnClickListener { onPlusClick() }
+        }
+        row.addView(plusBtn, LayoutParams(btnSize, btnSize))
 
         input = EditText(context).apply {
             this.hint = hint
@@ -554,31 +696,30 @@ class FloatingChatInputBar(
             }
         }
         row.addView(input, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
-            marginStart = dp(4f)
+            marginStart = dp(6f)
             marginEnd = dp(4f)
         })
 
-        val btnSize = dp(48f)
+        val micBtn = ImageButton(context).apply {
+            setImageResource(android.R.drawable.ic_btn_speak_now)
+            setColorFilter(Color.argb(235, 232, 220, 255))
+            contentDescription = "Voice input"
+            setPadding(dp(12f), dp(12f), dp(12f), dp(12f))
+            background = circleRipple(Color.argb(65, 255, 255, 255))
+            setOnClickListener { onMicClick() }
+        }
+        row.addView(micBtn, LayoutParams(btnSize, btnSize))
+
         val sendBtn = ImageButton(context).apply {
-            setImageResource(android.R.drawable.ic_menu_send)
+            setImageResource(android.R.drawable.arrow_up_float)
             setColorFilter(Color.WHITE)
             contentDescription = sendCd
-            setPadding(dp(12f), dp(12f), dp(12f), dp(12f))
+            setPadding(dp(13f), dp(13f), dp(13f), dp(13f))
             background = circleRipple(Color.argb(245, 134, 96, 224))
             setOnClickListener { submit(onSend) }
         }
-        row.addView(sendBtn, LayoutParams(btnSize, btnSize))
-
-        val closeBtn = ImageButton(context).apply {
-            setImageResource(android.R.drawable.ic_menu_close_clear_cancel)
-            setColorFilter(Color.argb(225, 240, 232, 255))
-            contentDescription = closeCd
-            setPadding(dp(13f), dp(13f), dp(13f), dp(13f))
-            background = circleRipple(Color.argb(80, 255, 255, 255))
-            setOnClickListener { onClose() }
-        }
-        row.addView(closeBtn, LayoutParams(btnSize, btnSize).apply {
-            marginStart = dp(2f)
+        row.addView(sendBtn, LayoutParams(btnSize, btnSize).apply {
+            marginStart = dp(4f)
         })
 
         addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
@@ -636,6 +777,10 @@ object FloatingQuickReplyRouter {
 
         Skydive.handle(context, message, isLocked)?.let { return "$it\n— Hands mode" }
 
+        com.example.wake.DirectChatCommandRouter.handle(context, message, isLocked)?.let {
+            return "$it\n— On-device · Quick command"
+        }
+
         val offlineCmd = OfflineCommandRouter.parse(message)
         if (offlineCmd != null) {
             val out = DeviceActionExecutor.executeOffline(
@@ -644,6 +789,7 @@ object FloatingQuickReplyRouter {
                 prefsRepo = prefsRepo,
                 isLocked = isLocked
             )
+            recordRecentOfflineCommand(offlineCmd, message, prefsRepo)
             return "$out\n— On-device · Local command"
         }
 
@@ -664,39 +810,71 @@ object FloatingQuickReplyRouter {
             forceOnDevice = false
         )
 
-        // While I am sharing, a typed message carries the latest screen frame (never when locked).
+        val asksAboutScreen = looksLikeScreenQuestion(message)
+        // While sharing, a typed/chip message carries the latest screen frame (never when locked).
         var frame = if (!isLocked && ScreenFrameHolder.isSharing.value) {
             runCatching { ScreenFrameHolder.getLatestFrameCopy() }.getOrNull()
         } else {
             null
         }
+        if (frame == null && asksAboutScreen && !ScreenFrameHolder.isSharing.value) {
+            return "Screen capture isn't active right now. Tap Look on the quick ball to start screen awareness."
+        }
+
         var screenNote = ""
+        var ocrFallbackText = ""
         var decision = route(withImage = frame != null)
         if (frame != null && decision !is BrainRouteDecision.ExecuteCloud) {
+            val ocrRaw = runCatching { OnDeviceScreenOcr.recognizeText(frame) }.getOrDefault("")
+            ocrFallbackText = OnDeviceScreenOcr.summarizeOcrText(ocrRaw, maxChars = 420)
             if (!frame.isRecycled) frame.recycle()
             frame = null
             decision = route(withImage = false)
-            screenNote = "\n(I couldn't use your screen with the current model or mode.)"
+            if (ocrFallbackText.isBlank()) {
+                screenNote = "\n(Screen frame had no readable text offline.)"
+            }
+        }
+
+        val effectivePrompt = if (ocrFallbackText.isNotBlank()) {
+            "Visible text on the user's screen right now:\n$ocrFallbackText\n\nUser request: $message"
+        } else {
+            message
         }
 
         try {
             return when (decision) {
-                is BrainRouteDecision.Blocked -> decision.message
+                is BrainRouteDecision.Blocked -> {
+                    if (ocrFallbackText.isNotBlank()) {
+                        "Screen text (on-device):\n$ocrFallbackText\n— On-device · Screen OCR"
+                    } else {
+                        decision.message
+                    }
+                }
                 is BrainRouteDecision.AskOnlineConfirmation -> {
-                    if (decision.startedOfflineWarning) {
+                    if (ocrFallbackText.isNotBlank()) {
+                        "Screen text (on-device):\n$ocrFallbackText\n— On-device · Screen OCR"
+                    } else if (decision.startedOfflineWarning) {
                         "This chat started offline — open Yuna to confirm before sending online."
                     } else {
                         "Quick chat is on-device — open Yuna to approve sending online."
                     }
                 }
                 is BrainRouteDecision.AskGeminiFallback -> {
-                    "That request needs Gemini features — open Yuna to approve."
+                    if (ocrFallbackText.isNotBlank()) {
+                        "Screen text (on-device):\n$ocrFallbackText\n— On-device · Screen OCR"
+                    } else {
+                        "That request needs Gemini features — open Yuna to approve."
+                    }
                 }
                 is BrainRouteDecision.ExecuteOnDevice -> {
                     val modelPath = aiModels.onDevice.filePath
                     val localRepo = OnDeviceLiteRtRepository(context.applicationContext)
                     if (!localRepo.hasExistingModel(modelPath)) {
-                        return "No on-device model imported yet. Open AI Models in Yuna to add a .litertlm file."
+                        return if (ocrFallbackText.isNotBlank()) {
+                            "Screen text (on-device):\n$ocrFallbackText\n— On-device · Screen OCR"
+                        } else {
+                            "No on-device model imported yet. Open AI Models in Yuna to add a .litertlm file."
+                        }
                     }
                     if (decision.markStartedOffline) {
                         prefsRepo.saveStartedOfflineInAuto(true)
@@ -707,19 +885,39 @@ object FloatingQuickReplyRouter {
                             mode = stored.selectedMode,
                             memory = safeMemory,
                             history = if (isLocked) emptyList() else safeHistory.takeLast(4),
-                            userMessage = message,
+                            userMessage = effectivePrompt,
                             onPartial = {}
                         )
-                        val clean = aiRepo.parseReplyTags(raw).cleanText.ifBlank {
-                            "I didn't get a reply. Try again in a moment."
+                        val stripped = aiRepo.parseReplyTags(raw).cleanText
+                        val toolResult = OfflineAiToolBridge.executeIfPresent(
+                            context = context,
+                            rawReply = stripped,
+                            prefsRepo = prefsRepo,
+                            isLocked = isLocked
+                        )
+                        val clean = toolResult.cleanReply.ifBlank {
+                            if (ocrFallbackText.isNotBlank()) {
+                                "Screen text (on-device): $ocrFallbackText"
+                            } else {
+                                "I didn't get a reply. Try again in a moment."
+                            }
                         }
                         val badge = AiBrainRouter.formatModelBadge(
                             context.getString(AiProvider.ON_DEVICE.labelRes),
                             aiModels.onDevice.fileName.ifBlank { AiProvider.ON_DEVICE.defaultQuickModel }
                         )
                         "$clean$screenNote\n— $badge"
-                    } catch (_: Exception) {
-                        "I couldn't run your on-device model right now. Open Yuna to check it."
+                    } catch (e: Exception) {
+                        android.util.Log.e("FloatingQuickReply", "On-device model failed", e)
+                        if (ocrFallbackText.isNotBlank()) {
+                            return "Screen text (on-device):\n$ocrFallbackText\n— On-device · Screen OCR"
+                        }
+                        val reason = e.message?.takeIf { it.isNotBlank() }?.take(120)
+                        if (reason != null) {
+                            "On-device model error: $reason"
+                        } else {
+                            "I couldn't run your on-device model right now. Open Yuna to check it."
+                        }
                     } finally {
                         localRepo.unloadBlocking()
                     }
@@ -731,7 +929,7 @@ object FloatingQuickReplyRouter {
                         val (raw, actualModel) = if (provider == AiProvider.GEMINI && !aiKeyStore.hasKey(AiProvider.GEMINI)) {
                             val res = aiRepo.streamReplyWithModel(
                                 history = safeHistory,
-                                userMessage = message,
+                                userMessage = effectivePrompt,
                                 mode = stored.selectedMode,
                                 memory = safeMemory,
                                 screenFrame = frame,
@@ -741,7 +939,11 @@ object FloatingQuickReplyRouter {
                         } else {
                             val key = aiKeyStore.getKey(provider).orEmpty()
                             if (key.isBlank()) {
-                                return "No API key saved for ${context.getString(provider.labelRes)}. Open AI Models in Yuna to add one."
+                                return if (ocrFallbackText.isNotBlank()) {
+                                    "Screen text (on-device):\n$ocrFallbackText\n— On-device · Screen OCR"
+                                } else {
+                                    "No API key saved for ${context.getString(provider.labelRes)}. Open AI Models in Yuna to add one."
+                                }
                             }
                             val out = aiClient.generateReply(
                                 provider = provider,
@@ -751,12 +953,19 @@ object FloatingQuickReplyRouter {
                                 mode = stored.selectedMode,
                                 memory = safeMemory,
                                 history = safeHistory,
-                                userMessage = message,
+                                userMessage = effectivePrompt,
                                 screenFrame = frame
                             )
                             out to model
                         }
-                        val clean = aiRepo.parseReplyTags(raw).cleanText
+                        val stripped = aiRepo.parseReplyTags(raw).cleanText
+                        val toolResult = OfflineAiToolBridge.executeIfPresent(
+                            context = context,
+                            rawReply = stripped,
+                            prefsRepo = prefsRepo,
+                            isLocked = isLocked
+                        )
+                        val clean = toolResult.cleanReply
                         if (clean.isBlank()) {
                             "I didn't get a reply. Try again."
                         } else {
@@ -767,12 +976,80 @@ object FloatingQuickReplyRouter {
                             "$clean$screenNote\n— $badge"
                         }
                     }.getOrElse {
-                        "Couldn't reach ${context.getString(provider.labelRes)} right now."
+                        if (ocrFallbackText.isNotBlank()) {
+                            "Screen text (on-device):\n$ocrFallbackText\n— On-device · Screen OCR"
+                        } else {
+                            "Couldn't reach ${context.getString(provider.labelRes)} right now."
+                        }
                     }
                 }
             }
         } finally {
             frame?.let { if (!it.isRecycled) it.recycle() }
         }
+    }
+
+    private fun looksLikeScreenQuestion(message: String): Boolean {
+        val lower = message.lowercase()
+        return lower.contains("on my screen") ||
+            lower.contains("on screen") ||
+            lower.contains("read screen") ||
+            lower.contains("summarize page") ||
+            lower.contains("summarize what is on") ||
+            lower.contains("explain what is on")
+    }
+
+    private suspend fun recordRecentOfflineCommand(
+        command: OfflineCommand,
+        rawText: String,
+        prefsRepo: YunaPreferencesRepository
+    ) {
+        val tool = when (command) {
+            is OfflineCommand.Torch -> {
+                FloatingYunaStateHolder.update { it.copy(isTorchOn = command.on) }
+                RecentBallTool(
+                    id = "torch",
+                    label = if (command.on) "Light Off" else "Flashlight",
+                    commandText = if (command.on) "turn off flashlight" else "turn on flashlight",
+                    category = "Device"
+                )
+            }
+            is OfflineCommand.Timer -> {
+                val mins = (command.seconds / 60).coerceAtLeast(1)
+                RecentBallTool(
+                    id = "timer_${mins}m",
+                    label = "${mins}m Timer",
+                    commandText = "start a $mins minute timer",
+                    category = "Clock"
+                )
+            }
+            is OfflineCommand.Battery -> RecentBallTool(
+                id = "battery",
+                label = "Battery",
+                commandText = "check battery",
+                category = "Device"
+            )
+            is OfflineCommand.Time -> RecentBallTool(
+                id = "time",
+                label = "Time",
+                commandText = "what time is it",
+                category = "Clock"
+            )
+            is OfflineCommand.Date -> RecentBallTool(
+                id = "date",
+                label = "Date",
+                commandText = "what is the date today",
+                category = "Clock"
+            )
+            is OfflineCommand.OpenApp -> RecentBallTool(
+                id = "app_${command.name.lowercase().take(10)}",
+                label = command.name.take(14),
+                commandText = rawText.take(80),
+                category = "App"
+            )
+            else -> null
+        } ?: return
+        FloatingYunaStateHolder.recordRecentTool(tool)
+        runCatching { prefsRepo.saveRecentBallTool(tool) }
     }
 }

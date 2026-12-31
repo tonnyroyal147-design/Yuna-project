@@ -7,6 +7,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -23,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Checkroom
@@ -70,8 +73,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -87,11 +92,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.model.CallEventLog
+import com.example.model.CallerPersonProfile
 import com.example.model.YunaAccessory
 import com.example.model.YunaExpression
 import com.example.model.YunaOutfit
 import com.example.model.YunaRoom
 import com.example.model.YunaUiState
+import com.example.service.BallPinnedShortcut
+import com.example.service.PinnedBallActionResolver
+import com.example.service.RecentBallTool
 import com.example.ui.theme.LocalYunaColors
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -120,6 +130,7 @@ fun YunaSettingsSheet(
     onAddWidgetClick: () -> Unit,
     onOpenAiModels: () -> Unit = {},
     onOpenVoice: () -> Unit = {},
+    onOpenCallAssistant: () -> Unit = {},
     onToggleWakeWord: (Boolean) -> Unit = {},
     onWakeWordSensitivityChange: (Float) -> Unit = {},
     onToggleWakeWordLowBattery: (Boolean) -> Unit = {},
@@ -128,6 +139,9 @@ fun YunaSettingsSheet(
     onToggleFloatingOverlay: () -> Unit = {},
     onOverlaySizeChange: (Float) -> Unit = {},
     onOverlayOpacityChange: (Float) -> Unit = {},
+    onBubbleDurationChange: (Int) -> Unit = {},
+    onBubbleOpacityChange: (Float) -> Unit = {},
+    onToggleBallPinnedShortcut: (String) -> Unit = {},
     onCalmModeChange: (Boolean) -> Unit = {},
     onClimbObjectsChange: (Boolean) -> Unit = {},
     onOpenAccessibilitySettings: () -> Unit = {},
@@ -162,205 +176,291 @@ fun YunaSettingsSheet(
                 color = MaterialTheme.colorScheme.onSurface
             )
 
-            // AI Models entry point
+            // Companion Header Card (Claude-style Profile header)
             Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .clickable(onClick = onOpenAiModels)
-                    .testTag("open_ai_models_button")
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(38.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
+                            .background(MaterialTheme.colorScheme.primaryContainer)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Tune,
+                            imageVector = Icons.Rounded.AutoAwesome,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(24.dp)
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = stringResource(R.string.settings_ai_models),
+                            text = state.memory.userName.ifBlank { stringResource(R.string.app_name) },
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        val quickLabel = stringResource(state.aiModels.quickProvider.labelRes)
-                        val hardLabel = stringResource(state.aiModels.hardProvider.labelRes)
                         val modeLabel = if (state.aiModels.privateModeEnabled) {
                             stringResource(R.string.ai_private_mode_active_badge)
                         } else {
                             stringResource(state.aiModels.brainMode.labelRes)
                         }
                         Text(
-                            text = "$modeLabel • Quick: $quickLabel • Hard: $hardLabel",
+                            text = "$modeLabel • ${stringResource(state.selectedMode.labelRes)} mode",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
             }
 
-            // Voice settings entry point
+            // GROUP 1: Your Yuna & Capabilities (AI Models, Voice, Hands)
+            SettingsGroupHeader("Capabilities")
             Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .clickable(onClick = onOpenVoice)
-                    .testTag("open_voice_settings_button")
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
+                Column {
+                    // AI Models entry point
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f))
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenAiModels)
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                            .testTag("open_ai_models_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.GraphicEq,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.settings_voice_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        val activeVoice = state.voiceSettings.resolveSelectedProfile()
-                        Text(
-                            text = "${activeVoice.name} • ${activeVoice.localeLabel}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            // Hands mode entry point (off by default; only mode that taps/types)
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = if (state.handsMode.enabled) {
-                    MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f)
-                } else {
-                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                },
-                border = BorderStroke(
-                    1.dp,
-                    if (state.handsMode.enabled) MaterialTheme.colorScheme.tertiary
-                    else MaterialTheme.colorScheme.outlineVariant
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .clickable(onClick = onOpenHandsMode)
-                    .testTag("open_hands_mode_button")
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PanTool,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.settings_hands_mode_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        val statusText = if (state.handsMode.enabled) {
-                            "On • ${state.handsMode.allowedPackages.size} allowed apps"
-                        } else {
-                            "Off by default • Only mode that taps or types"
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
-                        Text(
-                            text = statusText,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.settings_ai_models),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            val quickLabel = stringResource(state.aiModels.quickProvider.labelRes)
+                            val hardLabel = stringResource(state.aiModels.hardProvider.labelRes)
+                            val modeLabel = if (state.aiModels.privateModeEnabled) {
+                                stringResource(R.string.ai_private_mode_active_badge)
+                            } else {
+                                stringResource(state.aiModels.brainMode.labelRes)
+                            }
+                            Text(
+                                text = "$modeLabel • Quick: $quickLabel • Hard: $hardLabel",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.padding(horizontal = 16.dp)
                     )
+
+                    // Voice settings entry point
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenVoice)
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                            .testTag("open_voice_settings_button")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.GraphicEq,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.settings_voice_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            val activeVoice = state.voiceSettings.resolveSelectedProfile()
+                            Text(
+                                text = "${activeVoice.name} • ${activeVoice.localeLabel}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+
+                    // Call Assistant entry point (answer calls with your voice & auto-language)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenCallAssistant)
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                            .testTag("open_call_assistant_button")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Call,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Call Assistant",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            val callStatus = if (state.callAssistant.enabled) {
+                                "Active • Auto-language ${if (state.callAssistant.autoSwitchLanguage) "ON" else "OFF"}"
+                            } else {
+                                "Answer calls with your voice & auto language"
+                            }
+                            Text(
+                                text = callStatus,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+
+                    // Hands mode entry point (off by default; only mode that taps/types)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenHandsMode)
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                            .testTag("open_hands_mode_button")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (state.handsMode.enabled) {
+                                        MaterialTheme.colorScheme.tertiary.copy(alpha = 0.22f)
+                                    } else {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                    }
+                                )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PanTool,
+                                contentDescription = null,
+                                tint = if (state.handsMode.enabled) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.settings_hands_mode_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            val statusText = if (state.handsMode.enabled) {
+                                "On • ${state.handsMode.allowedPackages.size} allowed apps"
+                            } else {
+                                "Off by default • Only mode that taps or types"
+                            }
+                            Text(
+                                text = statusText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 
-            // Floating Companion overlay controls (WindowManager, transparent background)
-            FloatingCompanionSection(
-                isRunning = state.isFloatingOverlayActive,
-                sizeScale = state.overlaySizeScale,
-                opacity = state.overlayOpacity,
-                calmModeEnabled = state.calmModeEnabled,
-                chibiModeEnabled = state.chibiModeEnabled,
-                climbObjectsEnabled = state.climbObjectsEnabled,
-                ledgeServiceConnected = state.ledgeServiceConnected,
-                onToggleFloating = onToggleFloatingOverlay,
-                onSizeChange = onOverlaySizeChange,
-                onOpacityChange = onOverlayOpacityChange,
-                onCalmModeChange = onCalmModeChange,
-                onChibiModeChange = onToggleChibiMode,
-                onClimbObjectsChange = onClimbObjectsChange,
-                onOpenAccessibilitySettings = onOpenAccessibilitySettings
-            )
-
-            // Hey Yuna offline wake-word controls
+            // GROUP 2: Voice & Wake Word
+            SettingsGroupHeader("Voice & Dictation")
             YunaWakeWordSection(
                 enabled = state.wakeWordEnabled,
                 sensitivity = state.wakeWordSensitivity,
@@ -373,37 +473,59 @@ fun YunaSettingsSheet(
                 onImportVoskModel = onImportVoskModel,
                 onOpenAppSettings = onOpenAppSettings
             )
-
-            // Custom Outfits Wardrobe Picker
-            OutfitPickerSection(
-                selectedOutfit = state.selectedOutfit,
-                isVrmMode = state.vrmState.useVrmMode,
-                onSelectOutfit = onSelectOutfit
-            )
-
-            // Original Hats & Halo Accessory Picker
-            AccessoryPickerSection(
-                selectedAccessory = state.selectedAccessory,
-                onSelectAccessory = onSelectAccessory
-            )
-
-            // Cozy Room Backdrop selector
-            RoomPickerSection(
-                selectedRoom = state.selectedRoom,
-                onSelectRoom = onSelectRoom
-            )
-
-            // Cute Expression-Aware Voice controls
             CuteVoiceSection(
                 voiceCutenessOffset = state.voiceCutenessOffset,
                 onCutenessChange = onVoiceCutenessChange,
                 onPreviewVoice = onPreviewVoice
             )
 
+            // GROUP 3: Floating Ball & Appearance
+            SettingsGroupHeader("Appearance & Floating")
+            FloatingCompanionSection(
+                isRunning = state.isFloatingOverlayActive,
+                isSharingScreen = state.isSharingScreen,
+                sizeScale = state.overlaySizeScale,
+                opacity = state.overlayOpacity,
+                bubbleDurationSeconds = state.bubbleDurationSeconds,
+                bubbleOpacity = state.bubbleOpacity,
+                pinnedBallShortcuts = state.pinnedBallShortcuts,
+                recentBallTool = state.recentBallTool,
+                knownPeople = state.callAssistant.knownPeople,
+                callLogs = state.callAssistant.callLogs,
+                calmModeEnabled = state.calmModeEnabled,
+                chibiModeEnabled = state.chibiModeEnabled,
+                climbObjectsEnabled = state.climbObjectsEnabled,
+                ledgeServiceConnected = state.ledgeServiceConnected,
+                onToggleFloating = onToggleFloatingOverlay,
+                onSizeChange = onOverlaySizeChange,
+                onOpacityChange = onOverlayOpacityChange,
+                onBubbleDurationChange = onBubbleDurationChange,
+                onBubbleOpacityChange = onBubbleOpacityChange,
+                onTogglePinnedShortcut = onToggleBallPinnedShortcut,
+                onCalmModeChange = onCalmModeChange,
+                onChibiModeChange = onToggleChibiMode,
+                onClimbObjectsChange = onClimbObjectsChange,
+                onOpenAccessibilitySettings = onOpenAccessibilitySettings
+            )
+            OutfitPickerSection(
+                selectedOutfit = state.selectedOutfit,
+                isVrmMode = state.vrmState.useVrmMode,
+                onSelectOutfit = onSelectOutfit
+            )
+            AccessoryPickerSection(
+                selectedAccessory = state.selectedAccessory,
+                onSelectAccessory = onSelectAccessory
+            )
+            RoomPickerSection(
+                selectedRoom = state.selectedRoom,
+                onSelectRoom = onSelectRoom
+            )
+
             // Appearance & behavior toggles
             Surface(
                 shape = RoundedCornerShape(22.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
@@ -519,7 +641,62 @@ fun YunaSettingsSheet(
                 Text(stringResource(R.string.settings_add_widget))
             }
 
-            // Phone Folder Sync Section (SAF OpenDocumentTree — zero broad storage permission)
+            // GROUP 4: Your Yuna (Memory & Instructions)
+            SettingsGroupHeader("Your Yuna & Memory")
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(16.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_memory_section),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    OutlinedTextField(
+                        value = nameInput,
+                        onValueChange = { nameInput = it },
+                        label = { Text(stringResource(R.string.settings_name_label)) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("memory_name_input")
+                    )
+                    OutlinedTextField(
+                        value = prefsInput,
+                        onValueChange = { prefsInput = it },
+                        label = { Text(stringResource(R.string.settings_prefs_label)) },
+                        placeholder = { Text(stringResource(R.string.settings_prefs_hint)) },
+                        minLines = 2,
+                        maxLines = 4,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("memory_prefs_input")
+                    )
+                    Button(
+                        onClick = { onSaveMemory(nameInput, prefsInput) },
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("save_memory_button")
+                    ) {
+                        Icon(Icons.Rounded.Favorite, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.settings_save_memory))
+                    }
+                }
+            }
+
+            // GROUP 5: Sync & Data
+            SettingsGroupHeader("Sync & Data")
             PhoneFolderSyncSection(
                 folderName = state.syncFolderName,
                 lastSyncLabel = state.lastSyncLabel,
@@ -529,53 +706,8 @@ fun YunaSettingsSheet(
                 onDisconnect = onDisconnectSyncFolder
             )
 
-            // Local Memory Section
-            Text(
-                text = stringResource(R.string.settings_memory_section),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(top = 4.dp)
-            )
-
-            OutlinedTextField(
-                value = nameInput,
-                onValueChange = { nameInput = it },
-                label = { Text(stringResource(R.string.settings_name_label)) },
-                singleLine = true,
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("memory_name_input")
-            )
-
-            OutlinedTextField(
-                value = prefsInput,
-                onValueChange = { prefsInput = it },
-                label = { Text(stringResource(R.string.settings_prefs_label)) },
-                placeholder = { Text(stringResource(R.string.settings_prefs_hint)) },
-                minLines = 2,
-                maxLines = 4,
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("memory_prefs_input")
-            )
-
-            Button(
-                onClick = { onSaveMemory(nameInput, prefsInput) },
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("save_memory_button")
-            ) {
-                Icon(Icons.Rounded.Favorite, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.settings_save_memory))
-            }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-            // Clear / Forget me controls
+            // GROUP 6: Privacy & Safety
+            SettingsGroupHeader("Privacy & Data Controls")
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -609,9 +741,8 @@ fun YunaSettingsSheet(
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-            // About & public GitHub Releases updates
+            // GROUP 7: App & Updates
+            SettingsGroupHeader("App")
             YunaAboutUpdateSection(
                 updateState = state.appUpdate,
                 actions = updateActions
@@ -1124,11 +1255,19 @@ private fun PhoneFolderSyncSection(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FloatingCompanionSection(
     isRunning: Boolean,
+    isSharingScreen: Boolean,
     sizeScale: Float,
     opacity: Float,
+    bubbleDurationSeconds: Int,
+    bubbleOpacity: Float,
+    pinnedBallShortcuts: List<String>,
+    recentBallTool: RecentBallTool?,
+    knownPeople: List<CallerPersonProfile>,
+    callLogs: List<CallEventLog>,
     calmModeEnabled: Boolean,
     chibiModeEnabled: Boolean,
     climbObjectsEnabled: Boolean,
@@ -1136,11 +1275,29 @@ private fun FloatingCompanionSection(
     onToggleFloating: () -> Unit,
     onSizeChange: (Float) -> Unit,
     onOpacityChange: (Float) -> Unit,
+    onBubbleDurationChange: (Int) -> Unit,
+    onBubbleOpacityChange: (Float) -> Unit,
+    onTogglePinnedShortcut: (String) -> Unit,
     onCalmModeChange: (Boolean) -> Unit,
     onChibiModeChange: (Boolean) -> Unit,
     onClimbObjectsChange: (Boolean) -> Unit,
     onOpenAccessibilitySettings: () -> Unit
 ) {
+    val resolvedPinnedPreview = remember(
+        pinnedBallShortcuts,
+        recentBallTool,
+        knownPeople,
+        callLogs,
+        isSharingScreen
+    ) {
+        PinnedBallActionResolver.resolvePinnedActions(
+            pinnedIds = pinnedBallShortcuts,
+            recentTool = recentBallTool,
+            knownPeople = knownPeople,
+            callLogs = callLogs,
+            isSharingScreen = isSharingScreen
+        )
+    }
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
@@ -1152,11 +1309,45 @@ private fun FloatingCompanionSection(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
-            Text(
-                text = stringResource(R.string.floating_section_title),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(R.string.floating_section_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isSharingScreen) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    modifier = Modifier
+                        .semantics(mergeDescendants = true) {}
+                        .testTag("floating_screen_status_badge")
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (isSharingScreen) R.string.floating_screen_status_live
+                            else R.string.floating_screen_status_idle
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isSharingScreen) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
             Text(
                 text = stringResource(R.string.floating_section_desc),
                 style = MaterialTheme.typography.bodySmall,
@@ -1221,6 +1412,145 @@ private fun FloatingCompanionSection(
                     text = "${(opacity * 100).toInt()}%",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Text(
+                text = stringResource(R.string.floating_ball_bubbles_title),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(R.string.floating_bubble_duration_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Slider(
+                    value = bubbleDurationSeconds.toFloat(),
+                    onValueChange = { onBubbleDurationChange(it.roundToInt()) },
+                    valueRange = 5f..60f,
+                    steps = 10,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("quick_ball_duration_slider")
+                )
+                Text(
+                    text = "${bubbleDurationSeconds}s",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.testTag("quick_ball_duration_value")
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+            ) {
+                listOf(10, 20, 30, 60).forEach { seconds ->
+                    FilterChip(
+                        selected = bubbleDurationSeconds == seconds,
+                        onClick = { onBubbleDurationChange(seconds) },
+                        label = { Text("${seconds}s") },
+                        modifier = Modifier.testTag("quick_ball_duration_chip_$seconds")
+                    )
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(R.string.floating_bubble_opacity_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Slider(
+                    value = bubbleOpacity,
+                    onValueChange = onBubbleOpacityChange,
+                    valueRange = 0.35f..1.0f,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("quick_ball_bubble_opacity_slider")
+                )
+                Text(
+                    text = "${(bubbleOpacity * 100).roundToInt()}%",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.testTag("quick_ball_bubble_opacity_value")
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(bubbleOpacity.coerceIn(0.35f, 1.0f))
+                    .testTag("quick_ball_bubble_preview")
+            ) {
+                Text(
+                    text = stringResource(
+                        R.string.floating_bubble_preview_text,
+                        bubbleDurationSeconds,
+                        (bubbleOpacity * 100).roundToInt()
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                )
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Text(
+                text = stringResource(R.string.floating_pinned_shortcuts_title),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = stringResource(R.string.floating_pinned_shortcuts_desc),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                BallPinnedShortcut.entries.forEach { shortcut ->
+                    val isPinned = shortcut.id in pinnedBallShortcuts
+                    FilterChip(
+                        selected = isPinned,
+                        onClick = { onTogglePinnedShortcut(shortcut.id) },
+                        label = { Text(shortcut.label, maxLines = 1) },
+                        modifier = Modifier.testTag("ball_pin_chip_${shortcut.id}")
+                    )
+                }
+            }
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics(mergeDescendants = true) {}
+                    .testTag("ball_pinned_preview")
+            ) {
+                val previewText = if (resolvedPinnedPreview.isEmpty()) {
+                    "None selected — tap a chip to pin"
+                } else {
+                    "Active on ball: ${resolvedPinnedPreview.joinToString(" • ") { it.chipLabel }}"
+                }
+                Text(
+                    text = previewText,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                 )
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -1332,3 +1662,15 @@ private fun FloatingCompanionSection(
         }
     }
 }
+
+@Composable
+private fun SettingsGroupHeader(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 6.dp, top = 6.dp, bottom = 0.dp)
+    )
+}
+

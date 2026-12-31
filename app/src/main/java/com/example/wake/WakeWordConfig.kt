@@ -194,7 +194,8 @@ enum class MediaAction {
     PREVIOUS,
     VOLUME_UP,
     VOLUME_DOWN,
-    MUTE
+    MUTE,
+    UNMUTE
 }
 
 sealed class OfflineCommand {
@@ -215,18 +216,48 @@ sealed class OfflineCommand {
  */
 object OfflineCommandRouter {
 
+    private val numberWords = mapOf(
+        "a" to 1, "an" to 1, "one" to 1, "two" to 2, "three" to 3, "four" to 4, "five" to 5,
+        "six" to 6, "seven" to 7, "eight" to 8, "nine" to 9, "ten" to 10, "eleven" to 11,
+        "twelve" to 12, "thirteen" to 13, "fourteen" to 14, "fifteen" to 15, "twenty" to 20,
+        "twenty five" to 25, "thirty" to 30, "forty" to 40, "forty five" to 45, "fifty" to 50,
+        "sixty" to 60
+    )
+
+    private fun normalizeSpokenNumbers(input: String): String {
+        var out = input.replace("half an hour", "30 minutes")
+            .replace("half hour", "30 minutes")
+            .replace("a minute", "1 minute")
+            .replace("a second", "1 second")
+            .replace("an hour", "1 hour")
+        numberWords.entries.sortedByDescending { it.key.length }.forEach { (word, value) ->
+            if (word == "a" || word == "an") return@forEach
+            out = out.replace(Regex("\\b${Regex.escape(word)}\\b"), value.toString())
+        }
+        return out
+    }
+
     fun parse(rawText: String): OfflineCommand? {
-        val text = rawText.lowercase()
+        val cleaned = rawText.lowercase()
             .replace(Regex("[^a-z0-9:\\s]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
-        if (text.isBlank()) return null
+        if (cleaned.isBlank()) return null
+        val text = normalizeSpokenNumbers(cleaned)
 
         // Open apps: "open google", "launch camera"
         AppOpener.requestedName(text)?.let { return OfflineCommand.OpenApp(it) }
 
         // Time & date
-        if (text.contains("what time") || text.contains("tell me the time") || text == "time" || text.contains("current time")) {
+        if (
+            text.contains("what time") ||
+            text.contains("whats the time") ||
+            text.contains("what s the time") ||
+            text.contains("tell me the time") ||
+            text == "time" ||
+            text == "time now" ||
+            text.contains("current time")
+        ) {
             return OfflineCommand.Time
         }
         if (
@@ -236,6 +267,7 @@ object OfflineCommandRouter {
             text.contains("whats the date") ||
             text.contains("the date today") ||
             text.contains("today s date") ||
+            text.contains("todays date") ||
             text.contains("current date") ||
             text == "date"
         ) {
@@ -267,11 +299,10 @@ object OfflineCommandRouter {
             return OfflineCommand.Timer(seconds = seconds, label = "Yuna timer")
         }
 
-        // Alarms
+        // Alarms (supports "7:30 am", "6 30 am", "7 am", "at 7")
         if (text.contains("alarm") || text.contains("wake me up")) {
-            val timeMatch = Regex("(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm|a m|p m)?").find(
-                text.substringAfter("for", text.substringAfter("at", text))
-            )
+            val candidate = text.substringAfter("for", text.substringAfter("at", text))
+            val timeMatch = Regex("(\\d{1,2})(?:[:\\s](\\d{2}))?\\s*(am|pm|a m|p m)?").find(candidate)
             if (timeMatch != null) {
                 var hour = timeMatch.groupValues[1].toIntOrNull() ?: 7
                 val minute = timeMatch.groupValues[2].toIntOrNull()?.coerceIn(0, 59) ?: 0
@@ -321,10 +352,14 @@ object OfflineCommandRouter {
                 text.contains("play music") || text.contains("resume music") || text == "resume" ||
                 text.contains("stop music") ->
                 OfflineCommand.Media(MediaAction.PLAY_PAUSE)
-            text.contains("volume up") || text.contains("turn it up") || text.contains("louder") ->
+            text.contains("volume up") || text.contains("turn up volume") || text.contains("turn up the volume") ||
+                text.contains("increase volume") || text.contains("turn it up") || text.contains("louder") ->
                 OfflineCommand.Media(MediaAction.VOLUME_UP)
-            text.contains("volume down") || text.contains("turn it down") || text.contains("quieter") ->
+            text.contains("volume down") || text.contains("turn down volume") || text.contains("turn down the volume") ||
+                text.contains("decrease volume") || text.contains("lower volume") || text.contains("turn it down") || text.contains("quieter") ->
                 OfflineCommand.Media(MediaAction.VOLUME_DOWN)
+            text.contains("unmute") || text.contains("turn off mute") ->
+                OfflineCommand.Media(MediaAction.UNMUTE)
             text.contains("mute") ->
                 OfflineCommand.Media(MediaAction.MUTE)
             else -> null

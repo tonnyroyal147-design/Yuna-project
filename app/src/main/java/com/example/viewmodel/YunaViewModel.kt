@@ -50,9 +50,14 @@ import com.example.model.AiResponseState
 import com.example.model.AiTaskSlot
 import com.example.model.AiUrlValidator
 import com.example.model.AppReleaseInfo
+import com.example.avatar.AvatarVoiceAndPoseController
 import com.example.model.AppUpdateParser
 import com.example.model.AppUpdateUiState
 import com.example.model.AttachmentKind
+import com.example.model.AvatarMaskBackdrop
+import com.example.model.AvatarMaskExpression
+import com.example.model.AvatarMaskPersona
+import com.example.model.AvatarMaskStateHolder
 import com.example.model.BrainRouteDecision
 import com.example.model.CameraLensFacing
 import com.example.model.ChatMessage
@@ -79,10 +84,23 @@ import com.example.model.YunaAnimationSet
 import com.example.model.YunaSkill
 import com.example.model.MusicGenre
 import com.example.model.MusicStudioState
+import com.example.model.DestinationLiveStatus
+import com.example.model.SocialDestinationConfig
+import com.example.model.StreamCaptureSource
+import com.example.model.StreamConnectionPhase
+import com.example.model.StreamOrientationMode
+import com.example.model.StreamSocialPlatform
 import com.example.model.StreamingState
 import com.example.model.StreamChatMsg
 import com.example.model.StreamAlert
 import com.example.model.StreamAlertType
+import com.example.streaming.RtmpLiveStreamService
+import com.example.streaming.RtmpPublisher
+import com.example.streaming.RtmpUrlParser
+import com.example.streaming.SimulcastTarget
+import com.example.streaming.SocialLiveLauncher
+import com.example.streaming.StreamTelemetryHolder
+import com.example.streaming.TwitchIrcChatClient
 import com.example.data.MusicSynthesizerEngine
 import com.example.model.DailyMood
 import com.example.model.DailyTask
@@ -121,10 +139,12 @@ import com.example.model.YunaUiState
 import com.example.tools.YunaToolsExecutor
 import com.example.R
 import com.example.model.WatchSessionNotesManager
+import com.example.service.BallPinnedShortcut
 import com.example.service.CameraFrameHolder
 import com.example.service.FloatingYunaService
 import com.example.service.FloatingYunaStateHolder
 import com.example.service.OnDeviceScreenOcr
+import com.example.service.RecentBallTool
 import com.example.service.ScreenCaptureService
 import com.example.service.ScreenFrameHolder
 import com.example.service.ScreenLedgeHolder
@@ -135,8 +155,18 @@ import com.example.service.YunaFolderSyncManager
 import com.example.service.YunaNotificationHelper
 import com.example.service.YunaReminderReceiver
 import com.example.service.YunaTouchReactions
+import com.example.model.CallAssistantMode
+import com.example.model.CallAssistantState
+import com.example.model.CallDirection
+import com.example.model.CallPlatform
+import com.example.model.CallerPersonProfile
+import com.example.model.UserVoiceProfile
+import com.example.service.CallAssistantManager
+import com.example.service.CallJournalDocumentStore
+import com.example.voice.CallerLanguageResolver
 import com.example.voice.OnlineTtsSynthesizer
 import com.example.voice.PiperVoiceValidator
+import com.example.voice.UserVoiceSampleManager
 import com.example.voice.YunaVoiceCommand
 import com.example.voice.YunaVoiceCommands
 import com.example.model.VoicePresets
@@ -404,6 +434,14 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                 }.getOrDefault(false)
             )
             voiceManager.updateVoiceSettings(syncedVoiceSettings)
+            CallAssistantManager.updateVoiceSettings(syncedVoiceSettings)
+            CallAssistantManager.applyPersistedState(saved.callAssistant, getApplication())
+            CallAssistantManager.bindPersistenceListener { next ->
+                _uiState.update { it.copy(callAssistant = next) }
+                viewModelScope.launch {
+                    prefsRepo.saveCallAssistant(next)
+                }
+            }
             val todayKey = todayDayKey()
             val syncedMood = saved.moodCheckIn.copy(
                 todayDayKey = todayKey,
@@ -466,9 +504,14 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                     weatherSnapshot = WeatherSnapshot(cityLabel = saved.briefingCity),
                     overlaySizeScale = saved.overlaySizeScale,
                     overlayOpacity = saved.overlayOpacity,
+                    bubbleDurationSeconds = saved.bubbleDurationSeconds,
+                    bubbleOpacity = saved.bubbleOpacity,
+                    pinnedBallShortcuts = saved.pinnedBallShortcuts,
+                    recentBallTool = saved.recentBallTool,
                     calmModeEnabled = saved.overlayCalmMode,
                     climbObjectsEnabled = saved.overlayClimbObjects,
                     voiceSettings = syncedVoiceSettings,
+                    callAssistant = CallAssistantManager.state.value,
                     memoryRecords = saved.memoryRecords,
                     actionLog = saved.actionLog,
                     connectors = saved.connectors,
@@ -508,10 +551,75 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update { it.copy(handsMode = hm) }
                 }
             }
+            viewModelScope.launch {
+                StreamTelemetryHolder.state.collect { tel ->
+                    _uiState.update { s ->
+                        val curr = s.streaming
+                        if (!tel.isRunning && !curr.isActive) return@update s
+                        val updatedDests = curr.destinations.mapValues { (platform, cfg) ->
+                            val liveState = tel.destinationStatuses[platform]
+                            if (liveState != null) {
+                                cfg.copy(status = liveState.status, statusDetail = liveState.detail)
+                            } else {
+                                cfg
+                            }
+                        }
+                        val nextActive = if (tel.isRunning) true else {
+                            // Keep manual programmatic active state unless service explicitly errored out after running
+                            if (tel.connectionPhase == StreamConnectionPhase.ERROR && tel.errorMessage != null) false
+                            else curr.isActive
+                        }
+                        val mbSent = tel.bytesSent / (1024f * 1024f)
+                        val healthSummary = when {
+                            !nextActive && tel.errorMessage != null -> tel.errorMessage
+                            tel.connectionPhase == StreamConnectionPhase.LIVE ->
+                                "${tel.actualBitrateKbps} kbps • ${tel.fps} FPS • ${"%.1f".format(Locale.US, mbSent)} MB sent"
+                            tel.connectionPhase == StreamConnectionPhase.CONNECTING ->
+                                "Connecting to ${updatedDests.values.count { it.enabled }} social(s)…"
+                            else -> curr.streamHealth
+                        }
+                        s.copy(
+                            streaming = curr.copy(
+                                isActive = nextActive,
+                                destinations = updatedDests,
+                                streamDurationMs = if (tel.isRunning) tel.durationMs else curr.streamDurationMs,
+                                bytesSent = if (tel.isRunning) tel.bytesSent else curr.bytesSent,
+                                actualBitrateKbps = if (tel.isRunning) tel.actualBitrateKbps else curr.actualBitrateKbps,
+                                gameFps = if (tel.fps > 0) tel.fps else curr.gameFps,
+                                droppedFrames = tel.droppedFrames,
+                                connectionPhase = if (tel.isRunning || tel.errorMessage != null) tel.connectionPhase else curr.connectionPhase,
+                                errorMessage = tel.errorMessage ?: curr.errorMessage,
+                                streamHealth = healthSummary
+                            )
+                        )
+                    }
+                }
+            }
+            viewModelScope.launch {
+                AvatarMaskStateHolder.state.collect { mask ->
+                    _uiState.update { it.copy(avatarMask = mask) }
+                }
+            }
             viewModelScope.launch(Dispatchers.IO) {
                 val loadedDocs = runCatching { knowledgeDb.listDocuments() }.getOrDefault(emptyList())
                 val loadedSkills = runCatching { SkillsStorageManager.loadAllSkills(getApplication()) }.getOrDefault(emptyList())
-                _uiState.update { it.copy(knowledgeDocs = loadedDocs, skills = loadedSkills) }
+                val updatedDests = _uiState.value.streaming.destinations.mapValues { (platform, cfg) ->
+                    val hasKey = !aiKeyStore.getNamedKey("stream_key_${platform.id}").isNullOrBlank() ||
+                        (platform == StreamSocialPlatform.TWITCH && !aiKeyStore.getNamedKey("stream_key").isNullOrBlank())
+                    cfg.copy(hasSavedKey = hasKey)
+                }
+                val sel = _uiState.value.streaming.selectedPlatform
+                _uiState.update {
+                    it.copy(
+                        knowledgeDocs = loadedDocs,
+                        skills = loadedSkills,
+                        streaming = it.streaming.copy(
+                            destinations = updatedDests,
+                            hasKeySaved = updatedDests[sel]?.hasSavedKey == true,
+                            simulcastActiveCount = updatedDests.values.count { d -> d.enabled }
+                        )
+                    )
+                }
             }
             startChattyModeLoop()
             val effectiveRepo = saved.updateGithubRepo.ifBlank { BuildConfig.UPDATE_GITHUB_REPO }
@@ -531,6 +639,10 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                     posYFraction = saved.overlayPosYFraction,
                     ballOnRightEdge = saved.ballOnRightEdge,
                     ballPosYFraction = saved.ballPosYFraction,
+                    bubbleDurationSeconds = saved.bubbleDurationSeconds,
+                    bubbleOpacity = saved.bubbleOpacity,
+                    pinnedBallShortcuts = saved.pinnedBallShortcuts,
+                    recentBallTool = saved.recentBallTool,
                     calmModeEnabled = saved.overlayCalmMode,
                     chibiModeEnabled = saved.chibiModeEnabled,
                     climbObjectsEnabled = saved.overlayClimbObjects,
@@ -649,7 +761,9 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update {
                     it.copy(
                         isFloatingOverlayActive = snap.isRunning,
-                        isFloatingOverlayHidden = snap.isHidden
+                        isFloatingOverlayHidden = snap.isHidden,
+                        pinnedBallShortcuts = snap.pinnedBallShortcuts,
+                        recentBallTool = snap.recentBallTool
                     )
                 }
             }
@@ -796,6 +910,29 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
             viewModelScope.launch { prefsRepo.saveMessages(updated) }
             scheduleSpeechBubbleHide()
             if (stateBefore.voiceRepliesEnabled) voiceManager.speak(taskReply, YunaExpression.HAPPY)
+            return
+        }
+
+        // Direct commands from text bar (web search, maps, calendar, SMS, call, email)
+        val directReply = if (currentAtt == null) {
+            com.example.wake.DirectChatCommandRouter.handle(app, text, isLocked)
+        } else null
+        if (directReply != null) {
+            val updated = stateBefore.messages +
+                ChatMessage(sender = MessageSender.USER, text = text) +
+                ChatMessage(sender = MessageSender.YUNA, text = directReply, modelLabel = "On-device · Quick command")
+            _uiState.update {
+                it.copy(
+                    isSleeping = false,
+                    messages = updated,
+                    aiState = AiResponseState.Idle,
+                    expression = YunaExpression.HAPPY,
+                    speechBubble = shortenBubble(directReply)
+                )
+            }
+            viewModelScope.launch { prefsRepo.saveMessages(updated) }
+            scheduleSpeechBubbleHide()
+            if (stateBefore.voiceRepliesEnabled) voiceManager.speak(directReply, YunaExpression.HAPPY)
             return
         }
 
@@ -1104,7 +1241,7 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         val historySnapshot = stateBefore.messages
         val updatedMessages = historySnapshot + userMsg
         val aiHistorySnapshot = if (isLocked) emptyList() else historySnapshot
-        val aiMemorySnapshot = if (isLocked) YunaMemory() else stateBefore.memory
+        val aiMemorySnapshot = if (isLocked) YunaMemory() else withCallerKnowledge(stateBefore.memory)
 
         // Keep bubble visible while thinking; do NOT schedule sleep during generation
         inactivitySleepJob?.cancel()
@@ -1292,10 +1429,22 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
-                val parsed = aiRepo.parseReplyTags(ConnectorPromptProtocol.stripConnectorCallTag(rawReply))
+                val toolOutcome = com.example.wake.OfflineAiToolBridge.executeIfPresent(
+                    context = app,
+                    rawReply = ConnectorPromptProtocol.stripConnectorCallTag(rawReply),
+                    prefsRepo = prefsRepo,
+                    isLocked = isLocked
+                )
+                val parsed = aiRepo.parseReplyTags(toolOutcome.cleanReply)
                 val reply = parsed.cleanText
                 if (reply.isBlank()) {
                     throw IllegalStateException("Yuna returned an empty reply.")
+                }
+
+                val updatedRemindersAfterTool = if (toolOutcome.updatedReminders) {
+                    prefsRepo.storedData.first().reminders
+                } else {
+                    _uiState.value.reminders
                 }
 
                 val modelBadge = AiBrainRouter.formatModelBadge(
@@ -1339,6 +1488,7 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                     } else it.vrmState.pendingCommand
                     it.copy(
                         messages = finalList,
+                        reminders = updatedRemindersAfterTool,
                         aiState = AiResponseState.Idle,
                         expression = detectedExpr,
                         activeReaction = detectedReaction,
@@ -3105,6 +3255,37 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { prefsRepo.saveOverlayOpacity(clamped) }
     }
 
+    fun setBubbleDurationSeconds(seconds: Int) {
+        val clamped = FloatingYunaStateHolder.clampBubbleDurationSeconds(seconds)
+        _uiState.update { it.copy(bubbleDurationSeconds = clamped) }
+        FloatingYunaStateHolder.update { it.copy(bubbleDurationSeconds = clamped) }
+        FloatingYunaService.refreshStyle(getApplication())
+        viewModelScope.launch { prefsRepo.saveBubbleDurationSeconds(clamped) }
+    }
+
+    fun setBubbleOpacity(opacity: Float) {
+        val clamped = FloatingYunaStateHolder.clampBubbleOpacity(opacity)
+        _uiState.update { it.copy(bubbleOpacity = clamped) }
+        FloatingYunaStateHolder.update { it.copy(bubbleOpacity = clamped) }
+        FloatingYunaService.refreshStyle(getApplication())
+        viewModelScope.launch { prefsRepo.saveBubbleOpacity(clamped) }
+    }
+
+    fun toggleBallPinnedShortcut(shortcutId: String) {
+        val current = _uiState.value.pinnedBallShortcuts
+        val next = BallPinnedShortcut.togglePinnedId(current, shortcutId)
+        _uiState.update { it.copy(pinnedBallShortcuts = next) }
+        FloatingYunaStateHolder.update { it.copy(pinnedBallShortcuts = next) }
+        FloatingYunaService.refreshStyle(getApplication())
+        viewModelScope.launch { prefsRepo.savePinnedBallShortcuts(next) }
+    }
+
+    private fun recordRecentBallTool(tool: RecentBallTool) {
+        FloatingYunaStateHolder.recordRecentTool(tool)
+        _uiState.update { it.copy(recentBallTool = tool) }
+        viewModelScope.launch { prefsRepo.saveRecentBallTool(tool) }
+    }
+
     fun toggleCalmMode(enabled: Boolean) {
         _uiState.update {
             it.copy(
@@ -3286,13 +3467,24 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         scheduleSpeechBubbleHide()
         scheduleExpressionReset(2200L)
         scheduleAlarmFallback(reminder)
+        if (isAlarm) {
+            val cal = java.util.Calendar.getInstance().apply { timeInMillis = triggerAtMs }
+            val systemAlarmIntent = android.content.Intent(android.provider.AlarmClock.ACTION_SET_ALARM).apply {
+                putExtra(android.provider.AlarmClock.EXTRA_HOUR, cal.get(java.util.Calendar.HOUR_OF_DAY))
+                putExtra(android.provider.AlarmClock.EXTRA_MINUTES, cal.get(java.util.Calendar.MINUTE))
+                putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, clean)
+                putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, true)
+                flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            runCatching { getApplication<Application>().startActivity(systemAlarmIntent) }
+        }
         viewModelScope.launch { prefsRepo.saveReminders(updated) }
         logAction(
             ActionLogCategory.TOOL,
             if (isAlarm) "Set alarm (${delayMinutes}m)" else "Set reminder (${delayMinutes}m)",
             clean
         )
-        showSnack(if (isAlarm) "Alarm set for ${delayMinutes}m from now." else "Reminder set for ${delayMinutes}m from now.")
+        showSnack(if (isAlarm) "Alarm set in Clock for ${delayMinutes}m from now." else "Reminder set for ${delayMinutes}m from now.")
     }
 
     fun toggleReminder(id: String, enabled: Boolean) {
@@ -3948,6 +4140,7 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
             state.copy(voiceSettings = updated)
         }
         voiceManager.updateVoiceSettings(updated)
+        CallAssistantManager.updateVoiceSettings(updated)
         viewModelScope.launch {
             prefsRepo.saveVoiceSettings(updated)
         }
@@ -3985,6 +4178,28 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { state ->
             state.copy(voiceSettings = state.voiceSettings.copy(previewingVoiceId = null))
         }
+    }
+
+    fun runOfflineVoiceSelfTest() {
+        voiceManager.updateVoiceSettings(_uiState.value.voiceSettings)
+        val report = voiceManager.inspectOfflineVoiceReadiness()
+        val overallReady = report.offlineSttReady && report.offlineTtsReady
+        _uiState.update { state ->
+            state.copy(
+                voiceSettings = state.voiceSettings.copy(
+                    offlineReadinessBadge = report.summaryBadge,
+                    offlineReadinessMessage = report.detailMessage,
+                    offlineReadinessReady = overallReady
+                )
+            )
+        }
+        if (report.offlineTtsReady) {
+            voiceManager.speak(
+                text = "Offline voice check passed! I can speak without internet.",
+                expression = YunaExpression.HAPPY
+            )
+        }
+        showSnack("${report.summaryBadge}: Check results below.")
     }
 
     fun deleteVoiceProfile(profile: VoiceProfile) {
@@ -4167,6 +4382,446 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun withCallerKnowledge(base: YunaMemory): YunaMemory {
+        val summary = CallJournalDocumentStore.buildCallerKnowledgeSummary(getApplication())
+        if (summary.isBlank()) return base
+        val mergedPrefs = listOf(base.preferences.trim(), summary)
+            .filter { it.isNotBlank() }
+            .joinToString("\n")
+        return base.copy(preferences = mergedPrefs)
+    }
+
+    fun setCallAssistantScreenVisible(visible: Boolean) {
+        if (visible) {
+            CallAssistantManager.refreshPermissions(getApplication())
+            CallAssistantManager.syncJournalSnapshot(getApplication())
+        }
+        _uiState.update {
+            it.copy(
+                showCallAssistantScreen = visible,
+                callAssistant = CallAssistantManager.state.value
+            )
+        }
+    }
+
+    fun refreshCallAssistantPermissions() {
+        CallAssistantManager.refreshPermissions(getApplication())
+        _uiState.update { it.copy(callAssistant = CallAssistantManager.state.value) }
+    }
+
+    fun updateCallAssistant(transform: (CallAssistantState) -> CallAssistantState) {
+        CallAssistantManager.updateState(getApplication(), transform)
+        _uiState.update { it.copy(callAssistant = CallAssistantManager.state.value) }
+    }
+
+    fun testCallGreeting(callerNumber: String) {
+        val current = CallAssistantManager.state.value
+        val (lang, greeting) = CallAssistantManager.buildGreetingForCaller(
+            state = current,
+            callerNumber = callerNumber.trim().ifBlank { null }
+        )
+        CallAssistantManager.logCallEvent(
+            context = getApplication(),
+            callerNumber = callerNumber.trim().ifBlank { "Test Preview" },
+            callerName = "Preview (${lang.displayName})",
+            language = lang,
+            actionTaken = "Tested greeting",
+            greetingUsed = greeting,
+            direction = CallDirection.TESTED.label
+        )
+        _uiState.update { it.copy(callAssistant = CallAssistantManager.state.value) }
+        voiceManager.speak(
+            text = greeting,
+            expression = YunaExpression.TALKING,
+            overrideLanguageTag = lang.bcp47Tag
+        )
+        showSnack("Previewing ${lang.displayName} call greeting.")
+    }
+
+    fun clearCallLogs() {
+        CallAssistantManager.clearCallJournal(getApplication())
+        _uiState.update { it.copy(callAssistant = CallAssistantManager.state.value) }
+        showSnack("Call journal and saved caller profiles cleared.")
+    }
+
+    fun placeSocialCall(
+        platform: CallPlatform,
+        target: String,
+        relationship: String,
+        notes: String
+    ) {
+        val result = CallAssistantManager.placeCallAndLog(
+            context = getApplication(),
+            platform = platform,
+            targetInput = target,
+            relationship = relationship,
+            notes = notes
+        )
+        _uiState.update { it.copy(callAssistant = CallAssistantManager.state.value) }
+        if (result.opened) {
+            val shortName = target.trim().split(Regex("\\s+")).firstOrNull().orEmpty().ifBlank { "Call" }
+            recordRecentBallTool(
+                RecentBallTool(
+                    id = "call_${platform.id}",
+                    label = "Call ${shortName.take(10)}",
+                    commandText = "call $target on ${platform.displayName}",
+                    category = platform.displayName
+                )
+            )
+        }
+        showSnack(result.statusMessage)
+    }
+
+    fun saveCallerPersonProfile(profile: CallerPersonProfile) {
+        CallAssistantManager.savePersonProfile(getApplication(), profile)
+        _uiState.update { it.copy(callAssistant = CallAssistantManager.state.value) }
+        showSnack("Saved ${profile.displayName} to Yuna's caller memory.")
+    }
+
+    fun deleteCallerPersonProfile(personId: String) {
+        CallAssistantManager.deletePersonProfile(getApplication(), personId)
+        _uiState.update { it.copy(callAssistant = CallAssistantManager.state.value) }
+        showSnack("Removed saved caller profile.")
+    }
+
+    fun updateCallEntryDetails(
+        entryId: String,
+        callerName: String,
+        relationship: String,
+        notes: String
+    ) {
+        CallAssistantManager.updateCallEntryDetails(
+            context = getApplication(),
+            entryId = entryId,
+            callerName = callerName,
+            relationship = relationship,
+            notes = notes
+        )
+        _uiState.update { it.copy(callAssistant = CallAssistantManager.state.value) }
+        showSnack("Saved call details to Call Journal.")
+    }
+
+    fun exportCallJournalToUri(uri: Uri) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                CallJournalDocumentStore.exportToUri(getApplication(), uri)
+            }
+            result.onSuccess { bytes ->
+                showSnack("Saved Call Journal document (${bytes.coerceAtLeast(1)} bytes).")
+            }.onFailure { err ->
+                showSnack(err.message ?: "Couldn't save Call Journal document.")
+            }
+        }
+    }
+
+    fun startCallMemoRecording(callId: String) {
+        CallJournalDocumentStore.startCallMemoRecording(getApplication(), callId)
+            .onSuccess {
+                _uiState.update {
+                    it.copy(
+                        callAssistant = it.callAssistant.copy(
+                            isRecordingCallMemo = true,
+                            activeMemoCallId = callId
+                        )
+                    )
+                }
+                showSnack("Recording call note memo...")
+            }
+            .onFailure { err ->
+                showSnack(err.message ?: "Couldn't start recording call note memo.")
+            }
+    }
+
+    fun stopCallMemoRecording() {
+        val recorded = CallJournalDocumentStore.stopCallMemoRecording()
+        if (recorded != null) {
+            val (callId, file) = recorded
+            CallAssistantManager.updateCallEntryDetails(
+                context = getApplication(),
+                entryId = callId,
+                memoAudioPath = file.absolutePath
+            )
+            _uiState.update {
+                it.copy(
+                    callAssistant = CallAssistantManager.state.value.copy(
+                        isRecordingCallMemo = false,
+                        activeMemoCallId = ""
+                    )
+                )
+            }
+            showSnack("Voice note saved to Call Journal.")
+        } else {
+            _uiState.update {
+                it.copy(
+                    callAssistant = it.callAssistant.copy(
+                        isRecordingCallMemo = false,
+                        activeMemoCallId = ""
+                    )
+                )
+            }
+            showSnack("Memo was too short to save.")
+        }
+    }
+
+    fun playCallMemo(audioPath: String) {
+        val started = CallJournalDocumentStore.playCallMemo(audioPath)
+        if (!started) {
+            showSnack("Couldn't play that voice note memo.")
+        }
+    }
+
+    fun startCallMemoDictation(onExtractedText: (String) -> Unit) {
+        _uiState.update {
+            it.copy(callAssistant = it.callAssistant.copy(isDictatingMemo = true))
+        }
+        voiceManager.updateVoiceSettings(_uiState.value.voiceSettings)
+        voiceManager.startDictation { spoken ->
+            _uiState.update {
+                it.copy(callAssistant = it.callAssistant.copy(isDictatingMemo = false))
+            }
+            onExtractedText(spoken)
+            showSnack("Memo transcribed & details extracted.")
+        }
+    }
+
+    fun cancelCallMemoDictation() {
+        voiceManager.cancelDictation()
+        _uiState.update {
+            it.copy(callAssistant = it.callAssistant.copy(isDictatingMemo = false))
+        }
+    }
+
+    fun logManualCallMemo(
+        platform: CallPlatform,
+        callerNameOrHandle: String,
+        relationship: String,
+        notes: String,
+        direction: String
+    ) {
+        CallAssistantManager.logManualCallMemo(
+            context = getApplication(),
+            platform = platform,
+            callerNameOrHandle = callerNameOrHandle,
+            relationship = relationship,
+            notes = notes,
+            direction = direction
+        )
+        _uiState.update { it.copy(callAssistant = CallAssistantManager.state.value) }
+        showSnack("Saved call memo for $callerNameOrHandle to Call Journal.")
+    }
+
+    fun setVoiceAutoSwitchLanguage(enabled: Boolean) {
+        updateVoiceSettingsAndPersist { it.copy(autoSwitchLanguage = enabled) }
+        showSnack(if (enabled) "Auto language switching enabled." else "Auto language switching paused.")
+    }
+
+    fun setVoicePreferredLanguageTag(tag: String) {
+        val normalized = tag.trim().ifBlank { "auto" }
+        updateVoiceSettingsAndPersist { it.copy(preferredLanguageTag = normalized) }
+        val label = if (normalized == "auto") "Auto-detect" else CallerLanguageResolver.resolveTargetLanguage(
+            overrideTag = normalized,
+            autoSwitch = false,
+            callerNumber = null,
+            spokenOrTextSample = null
+        ).displayName
+        showSnack("Voice language set to $label.")
+    }
+
+    fun startRecordingVoiceSample(label: String, consentConfirmed: Boolean) {
+        if (!consentConfirmed) {
+            showSnack("Please confirm voice ownership/permission first.")
+            return
+        }
+        val res = UserVoiceSampleManager.startRecording(getApplication())
+        res.onSuccess {
+            _uiState.update { state ->
+                state.copy(
+                    voiceSettings = state.voiceSettings.copy(
+                        isRecordingVoiceSample = true,
+                        importErrorMessage = null,
+                        importStatusMessage = "Recording \"${label.trim().ifBlank { "My Voice" }}\"… read a few sentences clearly."
+                    )
+                )
+            }
+        }.onFailure { err ->
+            _uiState.update { state ->
+                state.copy(
+                    voiceSettings = state.voiceSettings.copy(
+                        isRecordingVoiceSample = false,
+                        importErrorMessage = err.message ?: "Couldn't start microphone recording."
+                    )
+                )
+            }
+        }
+    }
+
+    fun stopRecordingVoiceSample(label: String, consentConfirmed: Boolean) {
+        val file = UserVoiceSampleManager.stopRecording()
+        if (file == null) {
+            _uiState.update { state ->
+                state.copy(
+                    voiceSettings = state.voiceSettings.copy(
+                        isRecordingVoiceSample = false,
+                        importErrorMessage = "Recording was too short. Hold for at least 3–5 seconds."
+                    )
+                )
+            }
+            return
+        }
+        val profile = UserVoiceSampleManager.buildLocalProfile(
+            audioFile = file,
+            label = label,
+            consentConfirmed = consentConfirmed
+        )
+        updateVoiceSettingsAndPersist { current ->
+            current.copy(
+                isRecordingVoiceSample = false,
+                userVoiceProfiles = listOf(profile) + current.userVoiceProfiles,
+                selectedVoiceId = "myvoice:${profile.id}",
+                importErrorMessage = null,
+                importStatusMessage = "Saved \"${profile.name}\" (${VoicePresets.formatDuration(profile.durationSec)}). Clone with ElevenLabs or use local pitch calibration."
+            )
+        }
+        showSnack("Saved voice sample \"${profile.name}\".")
+    }
+
+    fun importUserVoiceSample(uri: Uri, label: String, consentConfirmed: Boolean) {
+        if (!consentConfirmed) {
+            showSnack("Please confirm voice ownership/permission first.")
+            return
+        }
+        _uiState.update { state ->
+            state.copy(
+                voiceSettings = state.voiceSettings.copy(
+                    importErrorMessage = null,
+                    importStatusMessage = "Analyzing audio sample…"
+                )
+            )
+        }
+        viewModelScope.launch {
+            val res = UserVoiceSampleManager.importSampleFromUri(
+                context = getApplication(),
+                uri = uri,
+                label = label
+            )
+            res.onSuccess { raw ->
+                val profile = raw.copy(consentConfirmed = consentConfirmed)
+                updateVoiceSettingsAndPersist { current ->
+                    current.copy(
+                        userVoiceProfiles = listOf(profile) + current.userVoiceProfiles,
+                        selectedVoiceId = "myvoice:${profile.id}",
+                        importErrorMessage = null,
+                        importStatusMessage = buildString {
+                            append("Loaded \"${profile.name}\" (${VoicePresets.formatDuration(profile.durationSec)})")
+                            if (profile.estimatedPitchHz != null) {
+                                append(" · Pitch ~${profile.estimatedPitchHz.toInt()} Hz")
+                            }
+                            append(".")
+                        }
+                    )
+                }
+                showSnack("Loaded voice sample \"${profile.name}\".")
+            }.onFailure { err ->
+                _uiState.update { state ->
+                    state.copy(
+                        voiceSettings = state.voiceSettings.copy(
+                            importErrorMessage = err.message ?: "Failed to import voice sample."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun cloneUserVoiceOnline(profile: UserVoiceProfile) {
+        if (_uiState.value.aiModels.privateModeEnabled) {
+            showSnack("Private Mode is ON — keeping voice sample strictly local.")
+            return
+        }
+        if (!profile.consentConfirmed) {
+            showSnack("Please confirm voice ownership/permission first.")
+            return
+        }
+        val apiKey = runCatching {
+            aiKeyStore.getNamedKey(OnlineTtsSynthesizer.ELEVEN_KEY_SLOT)
+        }.getOrNull().orEmpty().trim()
+        if (apiKey.isBlank()) {
+            showSnack("Add an ElevenLabs API key in the ElevenLabs tab first.")
+            return
+        }
+        _uiState.update { state ->
+            state.copy(
+                voiceSettings = state.voiceSettings.copy(
+                    isCloningVoice = true,
+                    importErrorMessage = null,
+                    importStatusMessage = "Training instant clone for \"${profile.name}\" on ElevenLabs…"
+                )
+            )
+        }
+        viewModelScope.launch {
+            val res = UserVoiceSampleManager.cloneWithElevenLabs(profile, apiKey)
+            res.onSuccess { remoteId ->
+                updateVoiceSettingsAndPersist { current ->
+                    val updatedList = current.userVoiceProfiles.map {
+                        if (it.id == profile.id) it.copy(elevenVoiceId = remoteId) else it
+                    }
+                    current.copy(
+                        isCloningVoice = false,
+                        userVoiceProfiles = updatedList,
+                        selectedVoiceId = "eleven:$remoteId",
+                        importErrorMessage = null,
+                        importStatusMessage = "Cloned \"${profile.name}\" successfully! Now selected for replies & calls."
+                    )
+                }
+                showSnack("Cloned \"${profile.name}\" with ElevenLabs!")
+            }.onFailure { err ->
+                _uiState.update { state ->
+                    state.copy(
+                        voiceSettings = state.voiceSettings.copy(
+                            isCloningVoice = false,
+                            importErrorMessage = err.message ?: "Voice cloning failed."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun playUserVoiceSample(profile: UserVoiceProfile) {
+        val played = UserVoiceSampleManager.playSample(profile.sampleFilePath)
+        if (!played) {
+            showSnack("Audio sample file not found on device.")
+        }
+    }
+
+    fun deleteUserVoiceProfile(profile: UserVoiceProfile) {
+        UserVoiceSampleManager.deleteLocalSample(profile.sampleFilePath)
+        val remoteId = profile.elevenVoiceId
+        if (remoteId.isNotBlank()) {
+            val apiKey = runCatching {
+                aiKeyStore.getNamedKey(OnlineTtsSynthesizer.ELEVEN_KEY_SLOT)
+            }.getOrNull().orEmpty().trim()
+            if (apiKey.isNotBlank() && !_uiState.value.aiModels.privateModeEnabled) {
+                viewModelScope.launch {
+                    UserVoiceSampleManager.deleteRemoteElevenVoice(remoteId, apiKey)
+                }
+            }
+        }
+        updateVoiceSettingsAndPersist { current ->
+            val remaining = current.userVoiceProfiles.filterNot { it.id == profile.id }
+            val clearedSelection = when (current.selectedVoiceId) {
+                "myvoice:${profile.id}",
+                if (remoteId.isNotBlank()) "eleven:$remoteId" else "" -> VoicePresets.PHONE_DEFAULT_ID
+                else -> current.selectedVoiceId
+            }
+            current.copy(
+                userVoiceProfiles = remaining,
+                selectedVoiceId = clearedSelection
+            )
+        }
+        showSnack("Deleted voice profile \"${profile.name}\".")
+    }
+
     fun selectQuickProvider(provider: AiProvider) {
         updateAiModelsAndPersist { it.copy(quickProvider = provider) }
     }
@@ -4228,11 +4883,15 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
             updateProviderConfig(provider) {
                 it.copy(
                     hasSavedKey = true,
-                    testStatusMessage = "Key encrypted and saved securely on this device.",
+                    testStatusMessage = "Key encrypted and saved securely. Detecting available models…",
                     testSucceeded = true
                 )
             }
             showSnack("API key saved securely.")
+            val aiState = _uiState.value.aiModels
+            if (provider.supportsListModels && !aiState.privateModeEnabled && aiState.brainMode != AiBrainMode.OFFLINE) {
+                loadProviderModels(provider, trimmed)
+            }
         } else {
             updateProviderConfig(provider) {
                 it.copy(
@@ -4279,12 +4938,24 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
             result.fold(
                 onSuccess = { models ->
                     updateProviderConfig(provider) { cfg ->
+                        val currentValid = cfg.modelName.isNotBlank() && models.contains(cfg.modelName)
+                        val autoPicked = if (currentValid) {
+                            cfg.modelName
+                        } else {
+                            models.firstOrNull { m ->
+                                val lower = m.lowercase()
+                                lower.contains("flash") || lower.contains("haiku") ||
+                                    lower.contains("mini") || lower.contains("instant")
+                            } ?: models.firstOrNull() ?: cfg.modelName
+                        }
                         cfg.copy(
                             isLoadingModels = false,
                             availableModels = models,
-                            modelName = cfg.modelName.ifBlank { models.firstOrNull().orEmpty() },
+                            modelName = autoPicked,
                             testStatusMessage = if (models.isEmpty()) {
                                 "No models returned by this provider."
+                            } else if (!currentValid && autoPicked.isNotBlank()) {
+                                "Detected ${models.size} models • Selected $autoPicked"
                             } else {
                                 "Loaded ${models.size} models."
                             },
@@ -5234,6 +5905,14 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         val res = YunaToolsExecutor.openCalendarInsert(getApplication(), draft)
         res.onSuccess {
             logAction(ActionLogCategory.CALENDAR, "Opened Calendar draft", draft.title)
+            recordRecentBallTool(
+                RecentBallTool(
+                    id = "calendar_draft",
+                    label = "Calendar",
+                    commandText = "create calendar event ${draft.title}".trim(),
+                    category = "Calendar"
+                )
+            )
             showSnack(it)
         }.onFailure {
             showSnack(it.message ?: "Could not open Calendar app.")
@@ -5244,6 +5923,14 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         val res = YunaToolsExecutor.openAppByName(getApplication(), appName)
         res.onSuccess {
             logAction(ActionLogCategory.APP, "Opened app", appName)
+            recordRecentBallTool(
+                RecentBallTool(
+                    id = "open_app",
+                    label = "Open ${appName.trim().take(10)}",
+                    commandText = "open $appName",
+                    category = "App"
+                )
+            )
             showSnack(it)
         }.onFailure {
             showSnack(it.message ?: "Could not find that app.")
@@ -5254,6 +5941,14 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         val res = YunaToolsExecutor.openNavigation(getApplication(), destination)
         res.onSuccess {
             logAction(ActionLogCategory.NAVIGATION, "Opened directions", destination)
+            recordRecentBallTool(
+                RecentBallTool(
+                    id = "navigate_maps",
+                    label = "Maps",
+                    commandText = "navigate to $destination",
+                    category = "Maps"
+                )
+            )
             showSnack(it)
         }.onFailure {
             showSnack(it.message ?: "Could not open maps/navigation.")
@@ -5264,6 +5959,14 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         val res = YunaToolsExecutor.prepareDialCall(getApplication(), phoneNumber)
         res.onSuccess {
             logAction(ActionLogCategory.COMMUNICATION, "Prepared dialer call", phoneNumber)
+            recordRecentBallTool(
+                RecentBallTool(
+                    id = "dial_call",
+                    label = "Dialer",
+                    commandText = "call $phoneNumber",
+                    category = "Call"
+                )
+            )
             showSnack(it)
         }.onFailure {
             showSnack(it.message ?: "Could not open phone dialer.")
@@ -6879,11 +7582,283 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         append("User message: ").append(userMessage)
     }
 
-    // ---- Streaming Studio (HD Game Streaming & RTMP) ----
+    // ---- Streaming Studio (Real Multi-Social RTMP/RTMPS & Hardware Broadcast) ----
+
+    private var twitchIrcClient: TwitchIrcChatClient? = null
 
     fun setStreamingStudioVisible(visible: Boolean) {
         recordUserActivity(wakeIfSleeping = false)
         _uiState.update { it.copy(showStreamingStudio = visible) }
+    }
+
+    fun selectStreamPlatform(platform: StreamSocialPlatform) {
+        _uiState.update { s ->
+            val currentDests = s.streaming.destinations.toMutableMap()
+            val cfg = currentDests[platform] ?: SocialDestinationConfig(platform = platform, enabled = true)
+            if (currentDests.values.none { it.enabled }) {
+                currentDests[platform] = cfg.copy(enabled = true)
+            }
+            val nextOrientation = if (s.streaming.orientationMode == StreamOrientationMode.AUTO) {
+                if (platform.defaultVertical) StreamOrientationMode.PORTRAIT_9_16
+                else StreamOrientationMode.LANDSCAPE_16_9
+            } else {
+                s.streaming.orientationMode
+            }
+            s.copy(
+                streaming = s.streaming.copy(
+                    selectedPlatform = platform,
+                    destinations = currentDests,
+                    rtmpUrl = cfg.rtmpUrl.ifBlank { platform.defaultRtmpUrl },
+                    hasKeySaved = cfg.hasSavedKey,
+                    orientationMode = nextOrientation,
+                    errorMessage = null,
+                    simulcastActiveCount = currentDests.values.count { it.enabled }
+                )
+            )
+        }
+    }
+
+    fun toggleStreamDestination(platform: StreamSocialPlatform, enabled: Boolean) {
+        _uiState.update { s ->
+            val nextDests = s.streaming.destinations.toMutableMap()
+            val existing = nextDests[platform] ?: SocialDestinationConfig(platform = platform)
+            nextDests[platform] = existing.copy(enabled = enabled)
+            s.copy(
+                streaming = s.streaming.copy(
+                    destinations = nextDests,
+                    simulcastActiveCount = nextDests.values.count { it.enabled }
+                )
+            )
+        }
+    }
+
+    private val sessionStreamKeys = mutableMapOf<StreamSocialPlatform, String>()
+
+    private fun resolveSavedStreamKey(platform: StreamSocialPlatform): String =
+        runCatching { aiKeyStore.getNamedKey("stream_key_${platform.id}") }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?: sessionStreamKeys[platform].orEmpty()
+
+    fun saveStreamDestinationConfig(platform: StreamSocialPlatform, rtmpUrl: String, streamKey: String) {
+        val cleanUrl = rtmpUrl.trim().ifBlank { platform.defaultRtmpUrl }
+        val cleanKey = streamKey.trim()
+        if (cleanKey.isNotBlank()) {
+            sessionStreamKeys[platform] = cleanKey
+            runCatching {
+                aiKeyStore.saveNamedKey("stream_key_${platform.id}", cleanKey)
+                if (platform == _uiState.value.streaming.selectedPlatform) {
+                    aiKeyStore.saveNamedKey("stream_key", cleanKey)
+                }
+            }
+        }
+        _uiState.update { s ->
+            val nextDests = s.streaming.destinations.toMutableMap()
+            val existing = nextDests[platform] ?: SocialDestinationConfig(platform = platform)
+            val savedNow = cleanKey.isNotBlank() || existing.hasSavedKey
+            nextDests[platform] = existing.copy(
+                rtmpUrl = cleanUrl,
+                hasSavedKey = savedNow
+            )
+            s.copy(
+                streaming = s.streaming.copy(
+                    destinations = nextDests,
+                    rtmpUrl = if (s.streaming.selectedPlatform == platform) cleanUrl else s.streaming.rtmpUrl,
+                    hasKeySaved = if (s.streaming.selectedPlatform == platform) savedNow else s.streaming.hasKeySaved
+                )
+            )
+        }
+    }
+
+    fun selectStreamCaptureSource(source: StreamCaptureSource) {
+        _uiState.update { it.copy(streaming = it.streaming.copy(captureSource = source)) }
+        if (source == StreamCaptureSource.AVATAR_VTUBER) {
+            AvatarMaskStateHolder.setActive(
+                active = true,
+                forStream = true,
+                note = "${AvatarMaskStateHolder.state.value.persona.displayName} ready for Avatar Cam stream"
+            )
+            AvatarVoiceAndPoseController.syncWithState(getApplication())
+        }
+    }
+
+    fun selectStreamOrientation(mode: StreamOrientationMode) {
+        _uiState.update { it.copy(streaming = it.streaming.copy(orientationMode = mode)) }
+    }
+
+    fun updateTwitchChatChannel(channel: String) {
+        _uiState.update { it.copy(streaming = it.streaming.copy(twitchChatChannel = channel)) }
+    }
+
+    fun connectTwitchLiveChat(channel: String) {
+        val sanitized = TwitchIrcChatClient.sanitizeChannel(channel)
+        if (sanitized.isBlank()) {
+            showSnack("Enter a Twitch channel name for live chat.")
+            return
+        }
+        twitchIrcClient?.disconnect()
+        val client = TwitchIrcChatClient(
+            onMessage = { msg ->
+                _uiState.update { s ->
+                    s.copy(streaming = s.streaming.copy(chatFeed = (s.streaming.chatFeed + msg).takeLast(60)))
+                }
+            },
+            onConnectionStateChanged = { connected, err ->
+                _uiState.update { s ->
+                    s.copy(
+                        streaming = s.streaming.copy(
+                            isTwitchChatConnected = connected,
+                            errorMessage = err ?: s.streaming.errorMessage
+                        )
+                    )
+                }
+            }
+        )
+        twitchIrcClient = client
+        _uiState.update { it.copy(streaming = it.streaming.copy(twitchChatChannel = sanitized)) }
+        client.connect(sanitized)
+        showSnack("Connecting to #$sanitized live chat…")
+    }
+
+    fun disconnectTwitchLiveChat() {
+        twitchIrcClient?.disconnect()
+        twitchIrcClient = null
+        _uiState.update { it.copy(streaming = it.streaming.copy(isTwitchChatConnected = false)) }
+    }
+
+    fun testStreamDestination(platform: StreamSocialPlatform, rtmpUrl: String, streamKey: String) {
+        saveStreamDestinationConfig(platform, rtmpUrl, streamKey)
+        val cleanUrl = rtmpUrl.trim().ifBlank { platform.defaultRtmpUrl }
+        val resolvedKey = streamKey.trim().ifBlank { resolveSavedStreamKey(platform) }
+        _uiState.update { s ->
+            val next = s.streaming.destinations.toMutableMap()
+            val prev = next[platform] ?: SocialDestinationConfig(platform = platform)
+            next[platform] = prev.copy(status = DestinationLiveStatus.CONNECTING, statusDetail = "Testing RTMP handshake…")
+            s.copy(streaming = s.streaming.copy(destinations = next, errorMessage = null))
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = RtmpPublisher.testConnection(cleanUrl, resolvedKey)
+            _uiState.update { s ->
+                val next = s.streaming.destinations.toMutableMap()
+                val prev = next[platform] ?: SocialDestinationConfig(platform = platform)
+                next[platform] = res.fold(
+                    onSuccess = { msg -> prev.copy(status = DestinationLiveStatus.LIVE, statusDetail = msg) },
+                    onFailure = { err -> prev.copy(status = DestinationLiveStatus.ERROR, statusDetail = err.message ?: "Connection failed") }
+                )
+                s.copy(
+                    streaming = s.streaming.copy(
+                        destinations = next,
+                        errorMessage = res.exceptionOrNull()?.message
+                    )
+                )
+            }
+            withContext(Dispatchers.Main) {
+                showSnack(res.fold(onSuccess = { it }, onFailure = { it.message ?: "RTMP check failed." }))
+            }
+        }
+    }
+
+    fun openSocialLiveApp(platform: StreamSocialPlatform) {
+        val res = SocialLiveLauncher.openSocialAppForLive(getApplication(), platform)
+        showSnack(res.message)
+    }
+
+    fun openSocialDashboard(platform: StreamSocialPlatform) {
+        val res = SocialLiveLauncher.openDashboardUrl(getApplication(), platform)
+        showSnack(res.message)
+    }
+
+    fun buildSimulcastTargets(
+        selectedPlatform: StreamSocialPlatform,
+        inlineRtmpUrl: String,
+        inlineStreamKey: String
+    ): List<SimulcastTarget> {
+        saveStreamDestinationConfig(selectedPlatform, inlineRtmpUrl, inlineStreamKey)
+        val state = _uiState.value.streaming
+        val enabledDests = state.destinations.values.filter { it.enabled }
+        val configured = enabledDests.mapNotNull { cfg ->
+            val key = if (cfg.platform == selectedPlatform && inlineStreamKey.isNotBlank()) {
+                inlineStreamKey.trim()
+            } else {
+                resolveSavedStreamKey(cfg.platform)
+            }
+            val url = if (cfg.platform == selectedPlatform && inlineRtmpUrl.isNotBlank()) {
+                inlineRtmpUrl.trim()
+            } else {
+                cfg.rtmpUrl.trim()
+            }
+            val endpointOk = RtmpUrlParser.parse(url, key).isSuccess
+            if (endpointOk) SimulcastTarget(cfg.platform, url, key) else null
+        }
+        if (configured.isNotEmpty()) return configured
+
+        val fallbackUrl = inlineRtmpUrl.trim().ifBlank { selectedPlatform.defaultRtmpUrl }
+        val fallbackKey = inlineStreamKey.trim().ifBlank { resolveSavedStreamKey(selectedPlatform) }
+        return if (RtmpUrlParser.parse(fallbackUrl, fallbackKey).isSuccess) {
+            listOf(SimulcastTarget(selectedPlatform, fallbackUrl, fallbackKey))
+        } else {
+            emptyList()
+        }
+    }
+
+    fun startRealBroadcast(
+        projectionResultCode: Int,
+        projectionResultData: Intent?,
+        rtmpUrl: String,
+        streamKey: String,
+        resolution: String,
+        bitrate: Int,
+        mic: Boolean,
+        gameAudio: Boolean
+    ) {
+        val streaming = _uiState.value.streaming
+        val targets = buildSimulcastTargets(streaming.selectedPlatform, rtmpUrl, streamKey)
+        if (targets.isEmpty()) {
+            val msg = "Enter a valid RTMP/RTMPS URL and Stream Key for ${streaming.selectedPlatform.displayName}."
+            _uiState.update { it.copy(streaming = it.streaming.copy(errorMessage = msg)) }
+            showSnack(msg)
+            return
+        }
+
+        RtmpLiveStreamService.startStream(
+            context = getApplication(),
+            captureSource = streaming.captureSource,
+            orientationMode = streaming.orientationMode,
+            resolution = resolution,
+            bitrateKbps = bitrate,
+            includeMic = mic,
+            includeGameAudio = gameAudio,
+            targets = targets,
+            projectionResultCode = projectionResultCode,
+            projectionResultData = projectionResultData
+        )
+
+        if (streaming.twitchChatChannel.isNotBlank()) {
+            connectTwitchLiveChat(streaming.twitchChatChannel)
+        }
+
+        val platformSummary = targets.joinToString(", ") { it.platform.shortName }
+        _uiState.update { s ->
+            s.copy(
+                streaming = s.streaming.copy(
+                    isActive = true,
+                    rtmpUrl = targets.first().rtmpUrl,
+                    hasKeySaved = true,
+                    resolution = resolution,
+                    bitrateKbps = bitrate,
+                    includeMic = mic,
+                    includeGameAudio = gameAudio,
+                    errorMessage = null,
+                    connectionPhase = StreamConnectionPhase.CONNECTING,
+                    simulcastActiveCount = targets.size,
+                    streamHealth = "Connecting to $platformSummary ($resolution)…"
+                ),
+                showStreamingStudio = false
+            )
+        }
+        logAction(ActionLogCategory.STREAMING, "Started Live Broadcast", "$platformSummary ($resolution, ${bitrate}kbps)")
+        showSnack("Going live on $platformSummary…")
+        updateAdaptiveMusicState()
     }
 
     fun startStreaming(
@@ -6899,45 +7874,72 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
             showSnack("Enter an RTMP server URL.")
             return
         }
+        val detected = StreamSocialPlatform.detectFromUrl(cleanUrl) ?: _uiState.value.streaming.selectedPlatform
+        saveStreamDestinationConfig(detected, cleanUrl, streamKey)
+
         if (streamKey.isNotBlank()) {
             runCatching { aiKeyStore.saveNamedKey("stream_key", streamKey.trim()) }
         }
-        val sampleChat = listOf(
-            StreamChatMsg(sender = "GamerPro99", text = "Let's gooo! Epic stream! 🔥"),
-            StreamChatMsg(sender = "PixelQueen", text = "What resolution is this? Super crisp!"),
-            StreamChatMsg(sender = "YunaBot", text = "Welcome to the stream! Ask me anything in chat~")
-        )
-        _uiState.update {
-            it.copy(
-                streaming = it.streaming.copy(
+        if (_uiState.value.streaming.twitchChatChannel.isNotBlank()) {
+            connectTwitchLiveChat(_uiState.value.streaming.twitchChatChannel)
+        }
+        _uiState.update { s ->
+            val nextDests = s.streaming.destinations.toMutableMap()
+            val prev = nextDests[detected] ?: SocialDestinationConfig(platform = detected)
+            nextDests[detected] = prev.copy(
+                enabled = true,
+                rtmpUrl = cleanUrl,
+                hasSavedKey = streamKey.isNotBlank() || prev.hasSavedKey,
+                status = DestinationLiveStatus.CONNECTING,
+                statusDetail = "RTMP target armed"
+            )
+            s.copy(
+                streaming = s.streaming.copy(
                     isActive = true,
+                    selectedPlatform = detected,
+                    destinations = nextDests,
                     rtmpUrl = cleanUrl,
-                    hasKeySaved = streamKey.isNotBlank() || it.streaming.hasKeySaved,
+                    hasKeySaved = streamKey.isNotBlank() || s.streaming.hasKeySaved,
                     resolution = resolution,
                     bitrateKbps = bitrate,
                     includeMic = mic,
                     includeGameAudio = gameAudio,
-                    viewersCount = 142,
-                    chatFeed = sampleChat
+                    errorMessage = null,
+                    connectionPhase = StreamConnectionPhase.CONNECTING,
+                    simulcastActiveCount = nextDests.values.count { it.enabled },
+                    streamHealth = "${detected.shortName} • $resolution • ${bitrate} kbps"
                 ),
                 showStreamingStudio = false
             )
         }
-        logAction(ActionLogCategory.STREAMING, "Started HD Game Stream", "$cleanUrl ($resolution, ${bitrate}kbps)")
-        showSnack("Streaming live in HD ($resolution)!")
+        logAction(ActionLogCategory.STREAMING, "Started Live Stream", "${detected.shortName}: $cleanUrl ($resolution, ${bitrate}kbps)")
+        showSnack("Streaming to ${detected.displayName} ($resolution)!")
         updateAdaptiveMusicState()
     }
 
     fun stopStreaming() {
-        _uiState.update {
-            it.copy(
-                streaming = it.streaming.copy(
+        RtmpLiveStreamService.stopStream(getApplication())
+        disconnectTwitchLiveChat()
+        _uiState.update { s ->
+            val resetDests = s.streaming.destinations.mapValues { (_, cfg) ->
+                cfg.copy(status = DestinationLiveStatus.IDLE, statusDetail = "")
+            }
+            s.copy(
+                streaming = s.streaming.copy(
                     isActive = false,
-                    viewersCount = 0
+                    destinations = resetDests,
+                    viewersCount = 0,
+                    streamDurationMs = 0L,
+                    bytesSent = 0L,
+                    actualBitrateKbps = 0,
+                    droppedFrames = 0,
+                    connectionPhase = StreamConnectionPhase.IDLE,
+                    errorMessage = null,
+                    streamHealth = "Ready (RTMP/RTMPS multi-social)"
                 )
             )
         }
-        logAction(ActionLogCategory.STREAMING, "Stopped Game Stream", "Session ended")
+        logAction(ActionLogCategory.STREAMING, "Stopped Live Stream", "Session ended")
         showSnack("Stopped streaming.")
         updateAdaptiveMusicState()
     }
@@ -6948,7 +7950,7 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         "You're in a great flow state! Keep up the momentum!",
         "Viewer engagement tip: ask chat what loadout you should run next!",
         "Check your inventory resources before engaging the next objective!",
-        "Stream health is optimal: 60 FPS locked, bitrate stable!"
+        "Keep bitrate steady for smooth playback across mobile connections!"
     )
     private var coachTipIndex = 0
 
@@ -7016,11 +8018,91 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleStreamingMic() {
-        val curr = _uiState.value.streaming.includeMic
+        val nextEnabled = !_uiState.value.streaming.includeMic
+        RtmpLiveStreamService.setMicMuted(getApplication(), muted = !nextEnabled)
         _uiState.update {
-            it.copy(streaming = it.streaming.copy(includeMic = !curr))
+            it.copy(streaming = it.streaming.copy(includeMic = nextEnabled))
         }
-        showSnack(if (!curr) "Mic unmuted." else "Mic muted.")
+        showSnack(if (nextEnabled) "Mic unmuted." else "Mic muted.")
+    }
+
+    // ---- VTuber Avatar Identity Mask (Live Calls, Stream & Quick Ball) ----
+
+    fun setAvatarMaskActive(active: Boolean, forCalls: Boolean = false, forStream: Boolean = false) {
+        val persona = AvatarMaskStateHolder.state.value.persona
+        AvatarMaskStateHolder.setActive(
+            active = active,
+            forCalls = forCalls || (active && _uiState.value.showCallAssistantScreen),
+            forStream = forStream || (active && _uiState.value.showStreamingStudio),
+            note = if (active) "${persona.displayName} active — real face hidden" else "Avatar identity mask off"
+        )
+        AvatarVoiceAndPoseController.syncWithState(getApplication())
+        FloatingYunaStateHolder.update { it.copy(avatarMaskActive = active) }
+        showSnack(if (active) "Avatar Mask ON (${persona.shortLabel})" else "Avatar Mask OFF")
+    }
+
+    fun selectAvatarMaskPersona(persona: AvatarMaskPersona) {
+        AvatarMaskStateHolder.update {
+            it.copy(
+                persona = persona,
+                statusNote = if (it.isActive) "${persona.displayName} active — real face hidden" else it.statusNote
+            )
+        }
+    }
+
+    fun selectAvatarMaskBackdrop(backdrop: AvatarMaskBackdrop) {
+        AvatarMaskStateHolder.update { it.copy(backdrop = backdrop) }
+    }
+
+    fun selectAvatarMaskExpression(expression: AvatarMaskExpression) {
+        AvatarMaskStateHolder.update { it.copy(expression = expression) }
+    }
+
+    fun toggleAvatarMaskFaceTracking(enabled: Boolean) {
+        AvatarMaskStateHolder.update {
+            it.copy(
+                faceTrackingEnabled = enabled,
+                headOffsetX = if (enabled) it.headOffsetX else 0f,
+                headOffsetY = if (enabled) it.headOffsetY else 0f,
+                headTiltDeg = if (enabled) it.headTiltDeg else 0f,
+                isFaceDetected = if (enabled) it.isFaceDetected else false
+            )
+        }
+        AvatarVoiceAndPoseController.syncWithState(getApplication())
+    }
+
+    fun setAvatarStageScreenVisible(visible: Boolean) {
+        if (visible) {
+            AvatarMaskStateHolder.setActive(
+                active = true,
+                forCalls = true,
+                note = "${AvatarMaskStateHolder.state.value.persona.displayName} live on Call Stage"
+            )
+            AvatarVoiceAndPoseController.syncWithState(getApplication())
+            FloatingYunaStateHolder.update { it.copy(avatarMaskActive = true) }
+        }
+        _uiState.update { it.copy(showAvatarStageScreen = visible) }
+    }
+
+    fun pinFloatingAvatarForCall() {
+        val app = getApplication<Application>()
+        val persona = AvatarMaskStateHolder.state.value.persona
+        AvatarMaskStateHolder.setActive(
+            active = true,
+            forCalls = true,
+            note = "${persona.displayName} pinned over calls"
+        )
+        AvatarVoiceAndPoseController.syncWithState(app)
+        FloatingYunaStateHolder.update {
+            it.copy(avatarMaskActive = true, isBallOnly = false)
+        }
+        if (FloatingYunaService.hasOverlayAccess(app)) {
+            FloatingYunaService.start(app, ballOnly = false)
+            FloatingYunaService.refreshStyle(app)
+            showSnack("Floating ${persona.shortLabel} Avatar & Quick Ball pinned over calls!")
+        } else {
+            showSnack("Grant Display Over Other Apps permission in Settings to float over call apps.")
+        }
     }
 
     // ---- Music Generator Studio (Synthesizer, Adaptive Soundtrack & AI Composer) ----
@@ -7150,6 +8232,9 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         com.example.service.Skydive.starter = null
         WatchWithMeManager.onSpeakReply = null
         WatchWithMeManager.onNotesSavedToMemory = null
+        CallAssistantManager.bindPersistenceListener(null)
+        UserVoiceSampleManager.stopRecording()
+        UserVoiceSampleManager.stopPlayback()
         clearPendingOneShotBitmap()
         CameraFrameHolder.stop()
         pendingAttachmentData?.bitmap?.let { if (!it.isRecycled) it.recycle() }
@@ -7166,6 +8251,8 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         autoRelistenJob?.cancel()
         focusTimerJob?.cancel()
         runCatching { knowledgeDbInstance?.close() }
+        twitchIrcClient?.disconnect()
+        AvatarVoiceAndPoseController.stopAll()
         voiceManager.release()
     }
 }

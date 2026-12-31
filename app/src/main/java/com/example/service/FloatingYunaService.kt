@@ -33,10 +33,13 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.avatar.AvatarVoiceAndPoseController
 import com.example.data.AiKeyStore
 import com.example.data.AiProviderClient
 import com.example.data.YunaAiRepository
 import com.example.data.YunaPreferencesRepository
+import com.example.model.AvatarMaskExpression
+import com.example.model.AvatarMaskStateHolder
 import com.example.model.ChatToneAnalyzer
 import com.example.model.YunaAnimationSet
 import com.example.model.YunaCompanionPose
@@ -79,10 +82,11 @@ class FloatingYunaService : Service() {
         const val ACTION_SET_BALL_ONLY = "com.example.floating.SET_BALL_ONLY"
         const val EXTRA_BALL_ONLY = "extra_ball_only"
         const val EXTRA_REQUEST_READ_SCREEN = "com.example.extra.REQUEST_READ_SCREEN"
+        const val EXTRA_OPEN_CALL_ASSISTANT = "com.example.extra.OPEN_CALL_ASSISTANT"
+        const val EXTRA_OPEN_TOOLS = "com.example.extra.OPEN_TOOLS"
 
         private const val BASE_HEIGHT_DP = 148f
         private const val WALK_TICK_MS = 34L
-        private const val BUBBLE_TIMEOUT_MS = 4500L
         private const val BALL_EDGE_MARGIN_DP = 6f
         private const val BALL_VERTICAL_MARGIN_DP = 36f
         private const val BALL_AVOID_PADDING_DP = 6f
@@ -91,7 +95,7 @@ class FloatingYunaService : Service() {
         fun hasOverlayAccess(context: Context): Boolean =
             Settings.canDrawOverlays(context) || YunaLedgeAccessibilityService.instance != null
 
-        fun start(context: Context, ballOnly: Boolean = false) {
+        fun start(context: Context, ballOnly: Boolean = true) {
             if (!hasOverlayAccess(context)) return
             val intent = Intent(context, FloatingYunaService::class.java).apply {
                 action = ACTION_START
@@ -161,6 +165,12 @@ class FloatingYunaService : Service() {
     private var keyboardButtonParams: WindowManager.LayoutParams? = null
     private var chatOverlayView: FloatingChatOverlayContainer? = null
     private var bubbleView: TextView? = null
+    private class ActiveSpeechBubble(
+        val view: TextView,
+        val params: WindowManager.LayoutParams,
+        val dismissRunnable: Runnable
+    )
+    private val activeBubbles = mutableListOf<ActiveSpeechBubble>()
     private var menuView: FloatingRadialMenuView? = null
     private var watchHudView: FloatingWatchHudView? = null
     private var watchHudParams: WindowManager.LayoutParams? = null
@@ -286,6 +296,30 @@ class FloatingYunaService : Service() {
         ensureNotificationChannel()
         updateScreenBounds()
         observeWatchWithMeState()
+        observeAvatarMaskState()
+    }
+
+    private fun observeAvatarMaskState() {
+        serviceScope.launch {
+            AvatarMaskStateHolder.state.collect { mask ->
+                FloatingYunaStateHolder.update { it.copy(avatarMaskActive = mask.isActive) }
+                keyboardButtonView?.isAvatarMaskActive = mask.isActive
+                if (mask.isActive && !isDragging && !isReacting) {
+                    val av = avatarView
+                    if (av != null) {
+                        av.expression = when {
+                            mask.voiceLevel > 0.14f -> YunaExpression.TALKING
+                            mask.expression == AvatarMaskExpression.SURPRISED -> YunaExpression.SURPRISED
+                            mask.expression == AvatarMaskExpression.THINKING -> YunaExpression.THINKING
+                            else -> YunaExpression.HAPPY
+                        }
+                        if (mask.faceTrackingEnabled && mask.isFaceDetected) {
+                            av.tiltDeg = mask.headTiltDeg
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun observeWatchWithMeState() {
@@ -334,7 +368,8 @@ class FloatingYunaService : Service() {
                 val lp = watchHudParams ?: return@FloatingWatchHudView
                 val view = watchHudView ?: return@FloatingWatchHudView
                 updateScreenBounds()
-                lp.x = (lp.x + dx.roundToInt()).coerceIn(dp(4f), (currentScreenW - dp(180f)).coerceAtLeast(dp(4f)))
+                val hudWidth = view.width.takeIf { it > 0 } ?: dp(96f)
+                lp.x = (lp.x + dx.roundToInt()).coerceIn(dp(4f), (currentScreenW - hudWidth - dp(4f)).coerceAtLeast(dp(4f)))
                 lp.y = (lp.y + dy.roundToInt()).coerceIn(dp(24f), (currentScreenH - dp(64f)).coerceAtLeast(dp(24f)))
                 safeUpdateLayout(view, lp)
             }
@@ -441,12 +476,8 @@ class FloatingYunaService : Service() {
         val initialSnap = FloatingYunaStateHolder.state.value
         ballOnRightEdge = initialSnap.ballOnRightEdge
         ballPosYFraction = initialSnap.ballPosYFraction
-        val requestedBallOnly = FloatingYunaStateHolder.shouldUseBallOnly(
-            extraBallOnly = intent?.getBooleanExtra(EXTRA_BALL_ONLY, false) == true,
-            isSharingScreen = ScreenFrameHolder.isSharing.value,
-            isWatchWithMeActive = WatchWithMeManager.state.value.isActive
-        )
-        isBallOnlyMode = requestedBallOnly
+        // Keep only the floating Quick Ball icon (Tiny Yuna roaming avatar removed per user preference).
+        isBallOnlyMode = true
 
         startForegroundCompat(buildNotification())
         FloatingYunaStateHolder.update {
@@ -494,17 +525,26 @@ class FloatingYunaService : Service() {
         serviceScope.launch {
             val stored = withContext(Dispatchers.IO) { prefsRepo.storedData.first() }
             if (hasMovedBallInSession) return@launch
+            val snap = FloatingYunaStateHolder.state.value
+            val journalSnap = withContext(Dispatchers.IO) { CallJournalDocumentStore.loadSnapshot(applicationContext) }
+            if (CallAssistantManager.state.value.knownPeople.isEmpty() && journalSnap.people.isNotEmpty()) {
+                CallAssistantManager.syncJournalSnapshot(applicationContext)
+            }
             val changed = ballOnRightEdge != stored.ballOnRightEdge ||
                 abs(ballPosYFraction - stored.ballPosYFraction) > 0.001f
+            FloatingYunaStateHolder.update {
+                it.copy(
+                    ballOnRightEdge = if (changed) stored.ballOnRightEdge else it.ballOnRightEdge,
+                    ballPosYFraction = if (changed) stored.ballPosYFraction else it.ballPosYFraction,
+                    bubbleDurationSeconds = stored.bubbleDurationSeconds,
+                    bubbleOpacity = stored.bubbleOpacity,
+                    pinnedBallShortcuts = stored.pinnedBallShortcuts,
+                    recentBallTool = stored.recentBallTool ?: snap.recentBallTool
+                )
+            }
             if (!changed) return@launch
             ballOnRightEdge = stored.ballOnRightEdge
             ballPosYFraction = stored.ballPosYFraction
-            FloatingYunaStateHolder.update {
-                it.copy(
-                    ballOnRightEdge = stored.ballOnRightEdge,
-                    ballPosYFraction = stored.ballPosYFraction
-                )
-            }
             val ball = keyboardButtonView ?: return@launch
             val ballLp = keyboardButtonParams ?: return@launch
             updateScreenBounds()
@@ -737,15 +777,18 @@ class FloatingYunaService : Service() {
     }
 
     private fun showSpeechBubble(text: String, autoDismiss: Boolean = true) {
-        removeBubbleView()
         val anchorParams = when {
             avatarParams != null && avatarView?.visibility == View.VISIBLE -> avatarParams
             watchHudParams != null -> watchHudParams
             keyboardButtonParams != null -> keyboardButtonParams
             else -> return
         } ?: return
+        val snap = FloatingYunaStateHolder.state.value
+        val resolvedBubbleAlpha = FloatingYunaStateHolder.clampBubbleOpacity(snap.bubbleOpacity)
+        val resolvedTimeoutMs = FloatingYunaStateHolder.bubbleTimeoutMs(snap.bubbleDurationSeconds)
         val bubble = TextView(this).apply {
             this.text = text
+            alpha = resolvedBubbleAlpha
             setTextColor(Color.parseColor("#2A223A"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             maxWidth = dp(200f)
@@ -753,11 +796,16 @@ class FloatingYunaService : Service() {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(16f).toFloat()
-                setColor(Color.argb(242, 255, 250, 255))
-                setStroke(dp(1f), Color.argb(90, 148, 122, 210))
+                setColor(Color.rgb(255, 250, 255))
+                setStroke(dp(1f), Color.argb(115, 148, 122, 210))
             }
             setOnClickListener {
-                removeBubbleView()
+                val target = activeBubbles.find { it.view === this }
+                if (target != null) {
+                    handler.removeCallbacks(target.dismissRunnable)
+                    runCatching { windowManager.removeView(target.view) }
+                    activeBubbles.remove(target)
+                }
                 showChatInputBar()
             }
         }
@@ -778,6 +826,21 @@ class FloatingYunaService : Service() {
             (anchorParams.y - bh - dp(6f)).coerceAtLeast(dp(24f))
         }
 
+        if (activeBubbles.size >= 2) {
+            val oldest = activeBubbles.removeAt(0)
+            handler.removeCallbacks(oldest.dismissRunnable)
+            runCatching { windowManager.removeView(oldest.view) }
+        }
+
+        if (activeBubbles.size == 1) {
+            val existing = activeBubbles[0]
+            val existingW = existing.view.measuredWidth.coerceAtLeast(dp(80f))
+            existing.params.x = ((currentScreenW - existingW) / 2)
+                .coerceIn(dp(8f), (currentScreenW - existingW - dp(8f)).coerceAtLeast(dp(8f)))
+            existing.params.y = dp(32f)
+            safeUpdateLayout(existing.view, existing.params)
+        }
+
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -789,11 +852,21 @@ class FloatingYunaService : Service() {
             x = targetX
             y = targetY
         }
+
+        val dismissRunnable = Runnable {
+            val target = activeBubbles.find { it.view === bubble }
+            if (target != null) {
+                runCatching { windowManager.removeView(target.view) }
+                activeBubbles.remove(target)
+            }
+        }
+
+        activeBubbles.add(ActiveSpeechBubble(bubble, lp, dismissRunnable))
         bubbleView = bubble
         runCatching { windowManager.addView(bubble, lp) }
-        handler.removeCallbacks(hideBubbleRunnable)
+
         if (autoDismiss) {
-            handler.postDelayed(hideBubbleRunnable, BUBBLE_TIMEOUT_MS)
+            handler.postDelayed(dismissRunnable, resolvedTimeoutMs)
         }
     }
 
@@ -1073,13 +1146,29 @@ class FloatingYunaService : Service() {
         removeChatBarView()
         keyboardButtonView?.visibility = View.GONE
 
+        val pinnedActions = resolveCurrentPinnedActions()
+        val isScreenLive = ScreenFrameHolder.isSharing.value || ScreenFrameHolder.hasFrame.value
         val bar = FloatingChatInputBar(
             context = this,
             hint = getString(R.string.floating_type_hint),
             sendCd = getString(R.string.floating_send_cd),
             closeCd = getString(R.string.floating_close_bar_cd),
             onSend = { msg -> sendInlineFloatingMessage(msg) },
-            onClose = { removeChatBarView() }
+            onClose = { removeChatBarView() },
+            onPlusClick = {
+                removeChatBarView()
+                openMainApp(openVoice = false, openTools = true)
+            },
+            onMicClick = {
+                removeChatBarView()
+                openMainApp(openVoice = true)
+            },
+            pinnedActions = pinnedActions,
+            isScreenSharing = isScreenLive,
+            onPinnedActionClick = { action ->
+                removeChatBarView()
+                executeResolvedBallAction(action)
+            }
         )
         val overlay = FloatingChatOverlayContainer(
             context = this,
@@ -1172,48 +1261,104 @@ class FloatingYunaService : Service() {
         keyboardButtonView?.visibility = View.GONE
 
         val isAvatarHidden = avatarView?.visibility == View.GONE
-        val actions = listOf(
-            RadialMenuAction(
-                id = "mic",
-                label = getString(R.string.ball_fan_mic),
-                iconRes = android.R.drawable.ic_btn_speak_now,
-                accentColor = Color.argb(242, 132, 92, 224),
-                onClick = { openMainApp(openVoice = true) }
-            ),
-            RadialMenuAction(
-                id = "look",
-                label = getString(R.string.ball_fan_look),
-                iconRes = android.R.drawable.ic_menu_view,
-                accentColor = Color.argb(242, 72, 166, 152),
-                onClick = {
-                    if (ScreenFrameHolder.isSharing.value || ScreenFrameHolder.hasFrame.value) {
-                        sendInlineFloatingMessage("What's on my screen?")
-                    } else {
-                        openMainApp(openVoice = false, requestReadScreen = true)
+        val pinnedExtras = resolveCurrentPinnedActions()
+            .filter { it.kind != ResolvedBallActionKind.LOOK_SCREEN }
+            .take(2)
+            .map { resolved ->
+                val iconRes = when (resolved.kind) {
+                    ResolvedBallActionKind.CALL_PERSON -> android.R.drawable.ic_menu_call
+                    ResolvedBallActionKind.OPEN_CALL_JOURNAL -> android.R.drawable.ic_menu_recent_history
+                    ResolvedBallActionKind.TOGGLE_AVATAR_MASK -> android.R.drawable.ic_menu_myplaces
+                    ResolvedBallActionKind.RUN_COMMAND -> when {
+                        resolved.id.contains("timer", ignoreCase = true) -> android.R.drawable.ic_lock_idle_alarm
+                        resolved.id.contains("torch", ignoreCase = true) -> android.R.drawable.ic_menu_compass
+                        else -> android.R.drawable.ic_menu_manage
                     }
+                    else -> android.R.drawable.ic_menu_manage
                 }
-            ),
-            RadialMenuAction(
-                id = "hide",
-                label = if (!isBallOnlyMode && isAvatarHidden) getString(R.string.ball_fan_show) else getString(R.string.ball_fan_hide),
-                iconRes = if (!isBallOnlyMode && isAvatarHidden) android.R.drawable.ic_menu_today else android.R.drawable.ic_menu_revert,
-                accentColor = Color.argb(242, 118, 110, 146),
-                onClick = {
-                    if (isBallOnlyMode || avatarView == null) {
-                        hideOverlayFromControl()
-                    } else {
-                        toggleAvatarOnlyHide()
-                    }
+                val accent = when (resolved.kind) {
+                    ResolvedBallActionKind.CALL_PERSON -> Color.argb(242, 64, 152, 128)
+                    ResolvedBallActionKind.OPEN_CALL_JOURNAL -> Color.argb(242, 86, 128, 198)
+                    ResolvedBallActionKind.TOGGLE_AVATAR_MASK ->
+                        if (AvatarMaskStateHolder.state.value.isActive) Color.argb(245, 0, 184, 148)
+                        else Color.argb(242, 186, 85, 211)
+                    else -> Color.argb(242, 108, 124, 212)
                 }
-            ),
-            RadialMenuAction(
-                id = "close",
-                label = getString(R.string.ball_fan_close),
-                iconRes = android.R.drawable.ic_menu_close_clear_cancel,
-                accentColor = Color.argb(242, 198, 86, 112),
-                onClick = { closeOverlayService() }
+                RadialMenuAction(
+                    id = resolved.id,
+                    label = resolved.radialLabel,
+                    iconRes = iconRes,
+                    accentColor = accent,
+                    onClick = { executeResolvedBallAction(resolved) }
+                )
+            }
+
+        val hasAvatarInPinned = pinnedExtras.any { it.id == "pinned_avatar_mask" }
+        val avatarActiveNow = AvatarMaskStateHolder.state.value.isActive
+
+        val actions = buildList {
+            add(
+                RadialMenuAction(
+                    id = "mic",
+                    label = getString(R.string.ball_fan_mic),
+                    iconRes = android.R.drawable.ic_btn_speak_now,
+                    accentColor = Color.argb(242, 132, 92, 224),
+                    onClick = { openMainApp(openVoice = true) }
+                )
             )
-        )
+            add(
+                RadialMenuAction(
+                    id = "look",
+                    label = getString(R.string.ball_fan_look),
+                    iconRes = android.R.drawable.ic_menu_view,
+                    accentColor = Color.argb(242, 72, 166, 152),
+                    onClick = {
+                        if (ScreenFrameHolder.isSharing.value || ScreenFrameHolder.hasFrame.value) {
+                            sendInlineFloatingMessage("What's on my screen?")
+                        } else {
+                            showSpeechBubble("Opening screen capture prompt…", autoDismiss = true)
+                            openMainApp(openVoice = false, requestReadScreen = true)
+                        }
+                    }
+                )
+            )
+            if (!hasAvatarInPinned) {
+                add(
+                    RadialMenuAction(
+                        id = "avatar_mask",
+                        label = if (avatarActiveNow) "Mask Off" else "Avatar",
+                        iconRes = android.R.drawable.ic_menu_myplaces,
+                        accentColor = if (avatarActiveNow) Color.argb(245, 0, 184, 148) else Color.argb(242, 186, 85, 211),
+                        onClick = { toggleAvatarMaskFromQuickBall() }
+                    )
+                )
+            }
+            addAll(pinnedExtras)
+            add(
+                RadialMenuAction(
+                    id = "hide",
+                    label = if (!isBallOnlyMode && isAvatarHidden) getString(R.string.ball_fan_show) else getString(R.string.ball_fan_hide),
+                    iconRes = if (!isBallOnlyMode && isAvatarHidden) android.R.drawable.ic_menu_today else android.R.drawable.ic_menu_revert,
+                    accentColor = Color.argb(242, 118, 110, 146),
+                    onClick = {
+                        if (isBallOnlyMode || avatarView == null) {
+                            hideOverlayFromControl()
+                        } else {
+                            toggleAvatarOnlyHide()
+                        }
+                    }
+                )
+            )
+            add(
+                RadialMenuAction(
+                    id = "close",
+                    label = getString(R.string.ball_fan_close),
+                    iconRes = android.R.drawable.ic_menu_close_clear_cancel,
+                    accentColor = Color.argb(242, 198, 86, 112),
+                    onClick = { closeOverlayService() }
+                )
+            )
+        }
         updateScreenBounds()
         val (anchorX, anchorY) = YunaBallGeometry.computeAnchoredPosition(
             onRightEdge = ballOnRightEdge,
@@ -1225,8 +1370,8 @@ class FloatingYunaService : Service() {
             edgeMarginPx = dp(BALL_EDGE_MARGIN_DP),
             topBottomMarginPx = dp(BALL_VERTICAL_MARGIN_DP)
         )
-        val itemSizePx = dp(58f)
-        val radiusPx = dp(78f)
+        val itemSizePx = dp(if (actions.size > 4) 60f else 58f)
+        val radiusPx = dp(if (actions.size > 4) 88f else 78f)
         val layout = YunaBallGeometry.computeFanOutLayout(
             ballCenterX = anchorX + ballLp.width / 2,
             ballCenterY = anchorY + ballLp.height / 2,
@@ -1407,9 +1552,13 @@ class FloatingYunaService : Service() {
     }
 
     private fun applyOverlayStyleFromState() {
+        val snap = FloatingYunaStateHolder.state.value
+        val bubbleAlpha = FloatingYunaStateHolder.clampBubbleOpacity(snap.bubbleOpacity)
+        activeBubbles.forEach { entry ->
+            entry.view.alpha = bubbleAlpha
+        }
         val av = avatarView ?: return
         val lp = avatarParams ?: return
-        val snap = FloatingYunaStateHolder.state.value
         val (nextW, nextH) = FloatingOverlayGeometry.computeAvatarSizePx(
             sizeScale = snap.sizeScale,
             chibiMode = snap.chibiModeEnabled,
@@ -1457,7 +1606,109 @@ class FloatingYunaService : Service() {
         }
     }
 
-    private fun openMainApp(openVoice: Boolean, requestReadScreen: Boolean = false) {
+    private fun resolveCurrentPinnedActions(): List<ResolvedBallAction> {
+        val snap = FloatingYunaStateHolder.state.value
+        val callState = CallAssistantManager.state.value
+        val people = callState.knownPeople.ifEmpty {
+            CallJournalDocumentStore.loadSnapshot(applicationContext).people
+        }
+        val logs = callState.callLogs
+        return PinnedBallActionResolver.resolvePinnedActions(
+            pinnedIds = snap.pinnedBallShortcuts,
+            recentTool = snap.recentBallTool,
+            knownPeople = people,
+            callLogs = logs,
+            isSharingScreen = ScreenFrameHolder.isSharing.value || ScreenFrameHolder.hasFrame.value,
+            isTorchOn = snap.isTorchOn,
+            isAvatarMaskActive = AvatarMaskStateHolder.state.value.isActive
+        )
+    }
+
+    private fun toggleAvatarMaskFromQuickBall() {
+        val current = AvatarMaskStateHolder.state.value
+        val nextActive = !current.isActive
+        AvatarMaskStateHolder.setActive(
+            active = nextActive,
+            forCalls = nextActive,
+            note = if (nextActive) {
+                "${current.persona.displayName} active over Quick Ball (identity hidden)"
+            } else {
+                "Avatar Mask turned off"
+            }
+        )
+        AvatarVoiceAndPoseController.syncWithState(applicationContext)
+        FloatingYunaStateHolder.update {
+            it.copy(
+                avatarMaskActive = nextActive,
+                isBallOnly = if (nextActive) false else it.isBallOnly
+            )
+        }
+        keyboardButtonView?.isAvatarMaskActive = nextActive
+        if (nextActive) {
+            isBallOnlyMode = false
+            reconcileOverlayMode()
+            avatarView?.pose = YunaCompanionPose.WAVING
+            avatarView?.expression = YunaExpression.HAPPY
+            showSpeechBubble(
+                "Avatar Mask ON — ${current.persona.shortLabel} active!",
+                autoDismiss = true
+            )
+        } else {
+            showSpeechBubble("Avatar Mask turned off.", autoDismiss = true)
+        }
+    }
+
+    private fun executeResolvedBallAction(action: ResolvedBallAction) {
+        when (action.kind) {
+            ResolvedBallActionKind.CALL_PERSON -> {
+                if (com.example.wake.DeviceActionExecutor.isDeviceLocked(this)) {
+                    showSpeechBubble(com.example.wake.BlockedLockReason.SEND_MESSAGE.userMessage, autoDismiss = true)
+                    return
+                }
+                val result = CallAssistantManager.placeCallAndLog(
+                    context = applicationContext,
+                    platform = action.platform,
+                    targetInput = action.target
+                )
+                val tool = RecentBallTool(
+                    id = "call_${action.platform.id}_${action.target.take(10)}",
+                    label = action.label,
+                    commandText = "${action.platform.displayName.lowercase()} ${action.target}",
+                    category = "Call"
+                )
+                FloatingYunaStateHolder.recordRecentTool(tool)
+                serviceScope.launch(Dispatchers.IO) { prefsRepo.saveRecentBallTool(tool) }
+                showSpeechBubble(result.statusMessage, autoDismiss = true)
+            }
+            ResolvedBallActionKind.RUN_COMMAND -> {
+                sendInlineFloatingMessage(action.commandText)
+            }
+            ResolvedBallActionKind.LOOK_SCREEN -> {
+                if (ScreenFrameHolder.isSharing.value || ScreenFrameHolder.hasFrame.value) {
+                    sendInlineFloatingMessage("What's on my screen?")
+                } else {
+                    showSpeechBubble("Opening screen capture prompt…", autoDismiss = true)
+                    openMainApp(openVoice = false, requestReadScreen = true)
+                }
+            }
+            ResolvedBallActionKind.OPEN_CALL_JOURNAL -> {
+                openMainApp(openVoice = false, openCallAssistant = true)
+            }
+            ResolvedBallActionKind.OPEN_TOOLS -> {
+                openMainApp(openVoice = false, openTools = true)
+            }
+            ResolvedBallActionKind.TOGGLE_AVATAR_MASK -> {
+                toggleAvatarMaskFromQuickBall()
+            }
+        }
+    }
+
+    private fun openMainApp(
+        openVoice: Boolean,
+        requestReadScreen: Boolean = false,
+        openCallAssistant: Boolean = false,
+        openTools: Boolean = false
+    ) {
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             if (openVoice) {
@@ -1465,6 +1716,12 @@ class FloatingYunaService : Service() {
             }
             if (requestReadScreen) {
                 putExtra(EXTRA_REQUEST_READ_SCREEN, true)
+            }
+            if (openCallAssistant) {
+                putExtra(EXTRA_OPEN_CALL_ASSISTANT, true)
+            }
+            if (openTools) {
+                putExtra(EXTRA_OPEN_TOOLS, true)
             }
         }
         runCatching { startActivity(intent) }
@@ -1500,7 +1757,11 @@ class FloatingYunaService : Service() {
 
     private fun removeBubbleView() {
         handler.removeCallbacks(hideBubbleRunnable)
-        bubbleView?.let { runCatching { windowManager.removeView(it) } }
+        activeBubbles.forEach { b ->
+            handler.removeCallbacks(b.dismissRunnable)
+            runCatching { windowManager.removeView(b.view) }
+        }
+        activeBubbles.clear()
         bubbleView = null
     }
 

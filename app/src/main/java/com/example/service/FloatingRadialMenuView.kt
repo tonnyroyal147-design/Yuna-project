@@ -141,7 +141,7 @@ class FloatingRadialMenuView(
             isFocusable = true
             contentDescription = action.label
             background = buildCircleRipple(action.accentColor, Color.argb(175, 255, 255, 255))
-            val iconSize = (sizePx * 0.38f).roundToInt().coerceAtLeast(dp(18f))
+            val iconSize = (sizePx * 0.34f).roundToInt().coerceAtLeast(dp(16f))
             val icon = ImageView(context).apply {
                 setImageResource(action.iconRes)
                 setColorFilter(Color.WHITE)
@@ -152,15 +152,18 @@ class FloatingRadialMenuView(
             val label = TextView(context).apply {
                 text = action.label
                 setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
-                maxLines = 1
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setLineSpacing(0f, 0.92f)
+                setPadding(dp(4f), dp(1f), dp(4f), 0)
                 gravity = Gravity.CENTER
             }
             addView(
                 label,
                 LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 )
             )

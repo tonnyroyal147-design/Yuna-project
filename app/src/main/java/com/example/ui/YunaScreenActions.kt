@@ -5,12 +5,22 @@ import com.example.game.YunaGameType
 import com.example.knowledge.KnowledgeChunkHit
 import com.example.model.AiBrainMode
 import com.example.model.AiProvider
+import com.example.model.AvatarMaskBackdrop
+import com.example.model.AvatarMaskExpression
+import com.example.model.AvatarMaskPersona
+import com.example.model.CallAssistantMode
+import com.example.model.CallPlatform
+import com.example.model.CallerPersonProfile
 import com.example.model.DailyMood
 import com.example.model.FocusPhase
 import com.example.model.MusicGenre
 import com.example.model.OutreachEmailDraft
 import com.example.model.OutreachLead
 import com.example.model.PreparedToolDraft
+import com.example.model.StreamCaptureSource
+import com.example.model.StreamOrientationMode
+import com.example.model.StreamSocialPlatform
+import com.example.model.UserVoiceProfile
 import com.example.model.VoiceProfile
 import com.example.model.YunaAccessory
 import com.example.model.YunaAnimationSet
@@ -139,6 +149,9 @@ data class YunaSettingsActions(
     val onOpenAppSettings: () -> Unit = {},
     val onOverlaySizeChange: (Float) -> Unit = {},
     val onOverlayOpacityChange: (Float) -> Unit = {},
+    val onBubbleDurationChange: (Int) -> Unit = {},
+    val onBubbleOpacityChange: (Float) -> Unit = {},
+    val onToggleBallPinnedShortcut: (String) -> Unit = {},
     val onCalmModeChange: (Boolean) -> Unit = {},
     val onClimbObjectsChange: (Boolean) -> Unit = {},
     val onOpenAccessibilitySettings: () -> Unit = {},
@@ -172,6 +185,7 @@ data class YunaAiActions(
     val onImportPiperFolder: () -> Unit = {},
     val onImportPiperZip: () -> Unit = {},
     val onDismissVoiceFallbackNotice: () -> Unit = {},
+    val onRunOfflineVoiceTest: () -> Unit = {},
     val onSelectQuickProvider: (AiProvider) -> Unit = {},
     val onSelectHardProvider: (AiProvider) -> Unit = {},
     val onUpdateProviderModelName: (AiProvider, String) -> Unit = { _, _ -> },
@@ -194,7 +208,46 @@ data class YunaAiActions(
     val onToggleWakeWord: (Boolean) -> Unit = {},
     val onWakeWordSensitivityChange: (Float) -> Unit = {},
     val onToggleWakeWordLowBattery: (Boolean) -> Unit = {},
-    val onImportVoskModel: () -> Unit = {}
+    val onImportVoskModel: () -> Unit = {},
+    val callAndCloneActions: CallAndVoiceCloneActions = CallAndVoiceCloneActions()
+)
+
+@Immutable
+data class CallAndVoiceCloneActions(
+    val onOpenCallAssistant: () -> Unit = {},
+    val onCloseCallAssistant: () -> Unit = {},
+    val onRequestScreeningRole: () -> Unit = {},
+    val onRequestCallPermissions: () -> Unit = {},
+    val onToggleCallEnabled: (Boolean) -> Unit = {},
+    val onSelectCallMode: (CallAssistantMode) -> Unit = {},
+    val onToggleCallAutoAnswer: (Boolean) -> Unit = {},
+    val onToggleCallSpeakerphone: (Boolean) -> Unit = {},
+    val onToggleCallAutoLanguage: (Boolean) -> Unit = {},
+    val onSelectCallLanguage: (String) -> Unit = {},
+    val onUpdateCallGreeting: (String) -> Unit = {},
+    val onUpdateCallSmsTemplate: (String) -> Unit = {},
+    val onTestCallGreeting: (String) -> Unit = {},
+    val onClearCallLogs: () -> Unit = {},
+    val onPlaceSocialCall: (CallPlatform, String, String, String) -> Unit = { _, _, _, _ -> },
+    val onExportCallJournal: () -> Unit = {},
+    val onShareCallJournal: () -> Unit = {},
+    val onSavePersonProfile: (CallerPersonProfile) -> Unit = {},
+    val onDeletePersonProfile: (String) -> Unit = {},
+    val onUpdateCallEntryDetails: (String, String, String, String) -> Unit = { _, _, _, _ -> },
+    val onStartCallMemo: (String) -> Unit = {},
+    val onStopCallMemo: () -> Unit = {},
+    val onPlayCallMemo: (String) -> Unit = {},
+    val onDictateCallMemo: ((String) -> Unit) -> Unit = {},
+    val onCancelMemoDictation: () -> Unit = {},
+    val onLogCallMemoOnly: (CallPlatform, String, String, String, String) -> Unit = { _, _, _, _, _ -> },
+    val onToggleVoiceAutoLanguage: (Boolean) -> Unit = {},
+    val onSelectVoicePreferredLanguage: (String) -> Unit = {},
+    val onStartRecordVoiceSample: (String, Boolean) -> Unit = { _, _ -> },
+    val onStopRecordVoiceSample: (String, Boolean) -> Unit = { _, _ -> },
+    val onImportVoiceSample: (String, Boolean) -> Unit = { _, _ -> },
+    val onCloneVoiceOnline: (UserVoiceProfile) -> Unit = {},
+    val onPlayVoiceSample: (UserVoiceProfile) -> Unit = {},
+    val onDeleteUserVoice: (UserVoiceProfile) -> Unit = {}
 )
 
 @Immutable
@@ -248,6 +301,16 @@ data class YunaStudioActions(
     val onDeleteOutreachLead: (String) -> Unit = {},
     val onOpenStreamingStudio: () -> Unit = {},
     val onCloseStreamingStudio: () -> Unit = {},
+    val onSelectStreamPlatform: (StreamSocialPlatform) -> Unit = {},
+    val onToggleStreamDestination: (StreamSocialPlatform, Boolean) -> Unit = { _, _ -> },
+    val onSaveStreamDestinationConfig: (StreamSocialPlatform, String, String) -> Unit = { _, _, _ -> },
+    val onTestStreamDestination: (StreamSocialPlatform, String, String) -> Unit = { _, _, _ -> },
+    val onSelectStreamCaptureSource: (StreamCaptureSource) -> Unit = {},
+    val onSelectStreamOrientation: (StreamOrientationMode) -> Unit = {},
+    val onOpenSocialLiveApp: (StreamSocialPlatform) -> Unit = {},
+    val onOpenSocialDashboard: (StreamSocialPlatform) -> Unit = {},
+    val onConnectTwitchChat: (String) -> Unit = {},
+    val onDisconnectTwitchChat: () -> Unit = {},
     val onStartStream: (String, String, String, Int, Boolean, Boolean) -> Unit = { _, _, _, _, _, _ -> },
     val onStopStream: () -> Unit = {},
     val onToggleStreamingOverlay: (Boolean) -> Unit = {},
@@ -256,6 +319,14 @@ data class YunaStudioActions(
     val onDismissStreamAlert: () -> Unit = {},
     val onTriggerTestStreamAlert: () -> Unit = {},
     val onToggleStreamingMic: () -> Unit = {},
+    val onToggleAvatarMask: (Boolean) -> Unit = {},
+    val onSelectAvatarPersona: (AvatarMaskPersona) -> Unit = {},
+    val onSelectAvatarBackdrop: (AvatarMaskBackdrop) -> Unit = {},
+    val onSelectAvatarExpression: (AvatarMaskExpression) -> Unit = {},
+    val onToggleAvatarFaceTracking: (Boolean) -> Unit = {},
+    val onOpenAvatarStage: () -> Unit = {},
+    val onCloseAvatarStage: () -> Unit = {},
+    val onPinFloatingAvatarForCall: () -> Unit = {},
     val onOpenMusicStudio: () -> Unit = {},
     val onCloseMusicStudio: () -> Unit = {},
     val onSelectMusicGenre: (MusicGenre) -> Unit = {},

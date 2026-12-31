@@ -11,6 +11,7 @@ import android.graphics.drawable.ColorDrawable
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.example.model.YunaCompanionPose
@@ -224,6 +225,55 @@ class YunaOverlayAndTouchTest {
         composeRule.onNodeWithTag("floating_toggle_button").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("floating_size_slider").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("floating_opacity_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_ball_duration_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_ball_duration_chip_30").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_ball_bubble_opacity_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_ball_bubble_preview").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun quickBallBubbleSettings_clampBoundsAndPresetChipUpdatesDuration() {
+        assertEquals(5, FloatingYunaStateHolder.clampBubbleDurationSeconds(1))
+        assertEquals(60, FloatingYunaStateHolder.clampBubbleDurationSeconds(120))
+        assertEquals(30_000L, FloatingYunaStateHolder.bubbleTimeoutMs(30))
+        assertEquals(0.35f, FloatingYunaStateHolder.clampBubbleOpacity(0.1f), 0.001f)
+        assertEquals(1.0f, FloatingYunaStateHolder.clampBubbleOpacity(1.8f), 0.001f)
+
+        var selectedDuration = 30
+        composeRule.setContent {
+            YunaTheme {
+                YunaSettingsSheet(
+                    state = YunaUiState(
+                        isFloatingOverlayActive = true,
+                        bubbleDurationSeconds = 30,
+                        bubbleOpacity = 0.75f
+                    ),
+                    onDismiss = {},
+                    onSelectOutfit = {},
+                    onSelectRoom = {},
+                    onVoiceCutenessChange = {},
+                    onPreviewVoice = {},
+                    onPickSyncFolder = {},
+                    onSyncNow = {},
+                    onRestoreFromFolder = {},
+                    onDisconnectSyncFolder = {},
+                    onSaveMemory = { _, _ -> },
+                    onToggleDarkMode = {},
+                    onToggleAutoWalk = {},
+                    onToggleVoiceReplies = {},
+                    onAddWidgetClick = {},
+                    onBubbleDurationChange = { selectedDuration = it },
+                    onClearChat = {},
+                    onForgetMe = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("quick_ball_bubble_preview").performScrollTo()
+        composeRule.onNodeWithTag("quick_ball_duration_chip_60").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(60, selectedDuration)
     }
 
     @Test
@@ -256,5 +306,40 @@ class YunaOverlayAndTouchTest {
                 isWatchWithMeActive = true
             )
         )
+    }
+
+    @Test
+    fun floatingWatchHud_autoCollapsesAfterFiveSecondsAndExpandsOnTap() {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        val hud = com.example.service.FloatingWatchHudView(
+            context = context,
+            onPauseResume = {},
+            onToggleMute = {},
+            onReconnect = {},
+            onStop = {},
+            onDragDelta = { _, _ -> }
+        )
+
+        assertTrue(hud.isExpanded)
+
+        // Advance past the 5-second auto-collapse delay
+        val mainLooper = Shadows.shadowOf(android.os.Looper.getMainLooper())
+        mainLooper.idleFor(java.time.Duration.ofMillis(com.example.service.FloatingWatchHudView.AUTO_COLLAPSE_DELAY_MS + 500L))
+        assertFalse(hud.isExpanded)
+
+        // Tap the collapsed pill to expand controls again
+        val down = android.view.MotionEvent.obtain(0L, 0L, android.view.MotionEvent.ACTION_DOWN, 10f, 10f, 0)
+        val up = android.view.MotionEvent.obtain(0L, 50L, android.view.MotionEvent.ACTION_UP, 10f, 10f, 0)
+        hud.dispatchTouchEvent(down)
+        hud.dispatchTouchEvent(up)
+        down.recycle()
+        up.recycle()
+        assertTrue(hud.isExpanded)
+
+        // Stays open before 5s, collapses again after 5s
+        mainLooper.idleFor(java.time.Duration.ofMillis(3_000L))
+        assertTrue(hud.isExpanded)
+        mainLooper.idleFor(java.time.Duration.ofMillis(3_000L))
+        assertFalse(hud.isExpanded)
     }
 }

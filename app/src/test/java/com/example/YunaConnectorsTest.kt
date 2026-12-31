@@ -255,7 +255,7 @@ class YunaConnectorsTest {
                 )
             }
         }
-        composeRule.onNodeWithTag("plus_connectors").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("plus_connectors").assertIsDisplayed().performClick()
         assertTrue(opened)
     }
 

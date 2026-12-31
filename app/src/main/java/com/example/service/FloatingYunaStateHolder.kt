@@ -26,10 +26,16 @@ data class FloatingOverlaySnapshot(
     val posYFraction: Float = 0.72f,
     val ballOnRightEdge: Boolean = true,
     val ballPosYFraction: Float = 0.62f,
+    val bubbleDurationSeconds: Int = FloatingYunaStateHolder.DEFAULT_BUBBLE_DURATION_SEC,
+    val bubbleOpacity: Float = FloatingYunaStateHolder.DEFAULT_BUBBLE_OPACITY,
+    val pinnedBallShortcuts: List<String> = BallPinnedShortcut.DEFAULT_PINNED_IDS,
+    val recentBallTool: RecentBallTool? = null,
+    val isTorchOn: Boolean = false,
     val outfit: YunaOutfit = YunaOutfit.SIGNATURE,
     val autoWalkEnabled: Boolean = true,
     val isSleeping: Boolean = false,
     val isMusicDancing: Boolean = false,
+    val avatarMaskActive: Boolean = false,
     val activeReaction: YunaAnimationSet? = null
 )
 
@@ -96,14 +102,34 @@ object YunaTouchReactions {
 }
 
 object FloatingYunaStateHolder {
+    const val MIN_BUBBLE_DURATION_SEC = 5
+    const val MAX_BUBBLE_DURATION_SEC = 60
+    const val DEFAULT_BUBBLE_DURATION_SEC = 30
+    const val MIN_BUBBLE_OPACITY = 0.35f
+    const val MAX_BUBBLE_OPACITY = 1.0f
+    const val DEFAULT_BUBBLE_OPACITY = 0.95f
+
     private val _state = MutableStateFlow(FloatingOverlaySnapshot())
     val state: StateFlow<FloatingOverlaySnapshot> = _state.asStateFlow()
+
+    fun clampBubbleDurationSeconds(seconds: Int): Int =
+        seconds.coerceIn(MIN_BUBBLE_DURATION_SEC, MAX_BUBBLE_DURATION_SEC)
+
+    fun clampBubbleOpacity(opacity: Float): Float =
+        opacity.coerceIn(MIN_BUBBLE_OPACITY, MAX_BUBBLE_OPACITY)
+
+    fun bubbleTimeoutMs(seconds: Int): Long =
+        clampBubbleDurationSeconds(seconds) * 1_000L
 
     fun shouldUseBallOnly(
         extraBallOnly: Boolean,
         isSharingScreen: Boolean,
         isWatchWithMeActive: Boolean
     ): Boolean = extraBallOnly || (isSharingScreen && !isWatchWithMeActive)
+
+    fun recordRecentTool(tool: RecentBallTool) {
+        _state.update { it.copy(recentBallTool = tool) }
+    }
 
     fun update(transform: (FloatingOverlaySnapshot) -> FloatingOverlaySnapshot) {
         _state.update(transform)

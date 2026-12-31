@@ -16,6 +16,8 @@ import android.provider.Settings
 import android.view.KeyEvent
 import com.example.data.YunaPreferencesRepository
 import com.example.model.YunaReminder
+import com.example.service.FloatingYunaStateHolder
+import com.example.service.RecentBallTool
 import kotlinx.coroutines.flow.first
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -88,7 +90,7 @@ object DeviceActionExecutor {
         prefsRepo: YunaPreferencesRepository,
         isLocked: Boolean = isDeviceLocked(context)
     ): String {
-        return when (command) {
+        val result = when (command) {
             OfflineCommand.Time -> {
                 val formatted = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
                 "It's $formatted."
@@ -139,6 +141,36 @@ object DeviceActionExecutor {
                 if (isLocked) "Unlock your phone first, then ask me again."
                 else AppOpener.open(context, command.name)
         }
+        val toolToRecord = when (command) {
+            OfflineCommand.Time -> RecentBallTool("time", "Time", "what time is it", "Clock")
+            OfflineCommand.Date -> RecentBallTool("date", "Date", "what is the date today", "Clock")
+            OfflineCommand.Battery -> RecentBallTool("battery", "Battery", "check battery", "Device")
+            is OfflineCommand.Torch -> {
+                FloatingYunaStateHolder.update { it.copy(isTorchOn = command.on) }
+                RecentBallTool(
+                    id = "torch",
+                    label = if (command.on) "Light Off" else "Flashlight",
+                    commandText = if (command.on) "turn off flashlight" else "turn on flashlight",
+                    category = "Device"
+                )
+            }
+            is OfflineCommand.Timer -> {
+                val mins = (command.seconds / 60).coerceAtLeast(1)
+                RecentBallTool("timer_${mins}m", "${mins}m Timer", "start a $mins minute timer", "Clock")
+            }
+            is OfflineCommand.OpenApp -> RecentBallTool(
+                id = "app_${command.name.lowercase().take(10)}",
+                label = command.name.take(14),
+                commandText = "open ${command.name}",
+                category = "App"
+            )
+            else -> null
+        }
+        if (toolToRecord != null) {
+            FloatingYunaStateHolder.recordRecentTool(toolToRecord)
+            runCatching { prefsRepo.saveRecentBallTool(toolToRecord) }
+        }
+        return result
     }
 
     private fun setTorch(context: Context, on: Boolean): String {
@@ -217,6 +249,10 @@ object DeviceActionExecutor {
             MediaAction.MUTE -> {
                 am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
                 "Media muted."
+            }
+            MediaAction.UNMUTE -> {
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
+                "Media unmuted."
             }
         }
     }

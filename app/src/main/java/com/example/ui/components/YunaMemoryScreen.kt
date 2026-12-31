@@ -1,31 +1,41 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -37,16 +47,33 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.MemoryRecord
 
+private fun classifyMemoryBucket(category: String): String {
+    val c = category.trim().lowercase()
+    return when {
+        c.contains("name") || c.contains("profile") || c.contains("bio") ||
+            c.contains("identity") || c.contains("pref") || c.contains("like") ||
+            c.contains("about") -> "Profile"
+        c.contains("topic") || c.contains("interest") || c.contains("hobby") ||
+            c.contains("game") || c.contains("study") || c.contains("learn") ||
+            c.contains("music") || c.contains("tech") -> "Topics"
+        else -> "Areas"
+    }
+}
+
 /**
- * Stage 7: Memory screen with search, add, edit, and delete (with confirmation).
- * Shows source (Chat, Screen, Web, Watch with me, Manual) and date for every approved record.
+ * Memory screen organized like Claude's Memory view:
+ * Profile, Topics, and Areas grouped rounded cards with source + timestamps,
+ * search/edit/delete, and a bottom "Tell Yuna what to change" quick bar.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -59,6 +86,7 @@ fun YunaMemoryScreen(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var searchQuery by remember { mutableStateOf("") }
+    var quickNote by remember { mutableStateOf("") }
     var showAddDialog by remember { mutableStateOf(false) }
     var editingRecord by remember { mutableStateOf<MemoryRecord?>(null) }
     var pendingDelete by remember { mutableStateOf<MemoryRecord?>(null) }
@@ -73,6 +101,18 @@ fun YunaMemoryScreen(
         }
     }
 
+    val grouped = remember(filtered) {
+        val map = linkedMapOf(
+            "Profile" to mutableListOf<MemoryRecord>(),
+            "Topics" to mutableListOf<MemoryRecord>(),
+            "Areas" to mutableListOf<MemoryRecord>()
+        )
+        filtered.forEach { rec ->
+            map.getOrPut(classifyMemoryBucket(rec.category)) { mutableListOf() }.add(rec)
+        }
+        map
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -83,15 +123,23 @@ fun YunaMemoryScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
                 .padding(horizontal = 18.dp)
-                .padding(bottom = 26.dp)
+                .padding(bottom = 20.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = stringResource(R.string.memory_screen_title),
-                    style = MaterialTheme.typography.headlineSmall,
-                    modifier = Modifier.weight(1f)
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.memory_screen_title),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "What Yuna has learned about you",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 FilledTonalButton(
                     onClick = { showAddDialog = true },
                     modifier = Modifier.testTag("memory_add_button")
@@ -108,66 +156,204 @@ fun YunaMemoryScreen(
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 placeholder = { Text(stringResource(R.string.memory_search_hint)) },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag("memory_search_input")
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("memory_search_input")
             )
 
             Column(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .weight(1f, fill = false)
                     .verticalScroll(rememberScrollState())
             ) {
                 if (filtered.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.memory_screen_empty),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 16.dp)
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = stringResource(R.string.memory_screen_empty),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(18.dp)
+                        )
+                    }
                 } else {
-                    filtered.forEach { rec ->
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp)
-                            ) {
-                                Column(
-                                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                                    modifier = Modifier.weight(1f)
+                    grouped.forEach { (sectionTitle, items) ->
+                        if (items.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 4.dp)
                                 ) {
                                     Text(
-                                        text = rec.text,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium
+                                        text = sectionTitle,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f)
                                     )
                                     Text(
-                                        text = "${rec.category} • Source: ${rec.source} • ${rec.formattedDate()}",
+                                        text = "${items.size}",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                IconButton(
-                                    onClick = { editingRecord = rec },
-                                    modifier = Modifier.testTag("memory_edit_button")
+                                Surface(
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Icon(Icons.Rounded.Edit, contentDescription = "Edit memory")
-                                }
-                                IconButton(
-                                    onClick = { pendingDelete = rec },
-                                    modifier = Modifier.testTag("memory_delete_button")
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.DeleteOutline,
-                                        contentDescription = "Delete memory",
-                                        tint = MaterialTheme.colorScheme.error
-                                    )
+                                    Column {
+                                        items.forEachIndexed { idx, rec ->
+                                            if (idx > 0) {
+                                                HorizontalDivider(
+                                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                                    modifier = Modifier.padding(horizontal = 14.dp)
+                                                )
+                                            }
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { editingRecord = rec }
+                                                    .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp)
+                                            ) {
+                                                Column(
+                                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    Text(
+                                                        text = rec.text,
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    Text(
+                                                        text = "${rec.source} • ${rec.formattedDate()}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = { editingRecord = rec },
+                                                    modifier = Modifier.testTag("memory_edit_button")
+                                                ) {
+                                                    Icon(
+                                                        Icons.Rounded.Edit,
+                                                        contentDescription = "Edit memory",
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = { pendingDelete = rec },
+                                                    modifier = Modifier.testTag("memory_delete_button")
+                                                ) {
+                                                    Icon(
+                                                        Icons.Rounded.DeleteOutline,
+                                                        contentDescription = "Delete memory",
+                                                        tint = MaterialTheme.colorScheme.error,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
+                    }
+                }
+            }
+
+            // Bottom "Tell Yuna what to change" quick pill bar
+            Surface(
+                shape = RoundedCornerShape(26.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)
+                ) {
+                    OutlinedTextField(
+                        value = quickNote,
+                        onValueChange = { quickNote = it },
+                        placeholder = {
+                            Text(
+                                "Tell Yuna what to change…",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            focusedBorderColor = Color.Transparent,
+                            unfocusedBorderColor = Color.Transparent
+                        ),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = {
+                            val trimmed = quickNote.trim()
+                            if (trimmed.isNotEmpty()) {
+                                val inferred = when {
+                                    trimmed.contains("name", ignoreCase = true) ||
+                                        trimmed.contains("call me", ignoreCase = true) -> "Profile"
+                                    trimmed.contains("like", ignoreCase = true) ||
+                                        trimmed.contains("love", ignoreCase = true) ||
+                                        trimmed.contains("study", ignoreCase = true) -> "Topics"
+                                    else -> "Areas"
+                                }
+                                onAddMemory(trimmed, inferred)
+                                quickNote = ""
+                            }
+                        }),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("memory_quick_change_input")
+                    )
+                    val canSubmit = quickNote.isNotBlank()
+                    IconButton(
+                        onClick = {
+                            val trimmed = quickNote.trim()
+                            if (trimmed.isNotEmpty()) {
+                                val inferred = when {
+                                    trimmed.contains("name", ignoreCase = true) ||
+                                        trimmed.contains("call me", ignoreCase = true) -> "Profile"
+                                    trimmed.contains("like", ignoreCase = true) ||
+                                        trimmed.contains("love", ignoreCase = true) ||
+                                        trimmed.contains("study", ignoreCase = true) -> "Topics"
+                                    else -> "Areas"
+                                }
+                                onAddMemory(trimmed, inferred)
+                                quickNote = ""
+                            }
+                        },
+                        enabled = canSubmit,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .testTag("memory_quick_change_submit")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowUp,
+                            contentDescription = "Save memory change",
+                            tint = if (canSubmit) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
                     }
                 }
             }
@@ -178,7 +364,7 @@ fun YunaMemoryScreen(
         MemoryEditorDialog(
             title = "Add memory",
             initialText = "",
-            initialCategory = "Note",
+            initialCategory = "Profile",
             onConfirm = { text, cat ->
                 onAddMemory(text, cat)
                 showAddDialog = false
@@ -243,8 +429,19 @@ private fun MemoryEditorDialog(
                     value = text,
                     onValueChange = { text = it },
                     label = { Text("What to remember") },
-                    modifier = Modifier.fillMaxWidth().testTag("memory_editor_text")
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("memory_editor_text")
                 )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("Profile", "Topics", "Areas").forEach { section ->
+                        FilterChip(
+                            selected = category.equals(section, ignoreCase = true),
+                            onClick = { category = section },
+                            label = { Text(section) }
+                        )
+                    }
+                }
                 OutlinedTextField(
                     value = category,
                     onValueChange = { category = it },
@@ -256,7 +453,7 @@ private fun MemoryEditorDialog(
         },
         confirmButton = {
             Button(
-                onClick = { if (text.isNotBlank()) onConfirm(text.trim(), category.trim().ifBlank { "Note" }) },
+                onClick = { if (text.isNotBlank()) onConfirm(text.trim(), category.trim().ifBlank { "Areas" }) },
                 enabled = text.isNotBlank(),
                 modifier = Modifier.testTag("memory_editor_save")
             ) { Text("Save") }

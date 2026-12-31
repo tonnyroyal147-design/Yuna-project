@@ -5,6 +5,8 @@ import androidx.annotation.StringRes
 import com.example.R
 import com.example.game.ActiveGameState
 import com.example.knowledge.KnowledgeDocument
+import com.example.service.BallPinnedShortcut
+import com.example.service.RecentBallTool
 import com.example.wake.WakeWordRuntimeStatus
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -431,12 +433,18 @@ data class YunaUiState(
     val ledgeServiceConnected: Boolean = false,
     val overlaySizeScale: Float = 1.0f,
     val overlayOpacity: Float = 1.0f,
+    val bubbleDurationSeconds: Int = 30,
+    val bubbleOpacity: Float = 0.95f,
+    val pinnedBallShortcuts: List<String> = BallPinnedShortcut.DEFAULT_PINNED_IDS,
+    val recentBallTool: RecentBallTool? = null,
     val chatExpanded: Boolean = true,
     val chatPanelFraction: Float = 0.40f,
     val showSettings: Boolean = false,
     val showAiModelsScreen: Boolean = false,
     val showVoiceScreen: Boolean = false,
+    val showCallAssistantScreen: Boolean = false,
     val voiceSettings: VoiceSettingsState = VoiceSettingsState(),
+    val callAssistant: CallAssistantState = CallAssistantState(),
     val showOutfitPicker: Boolean = false,
     val showMoodSheet: Boolean = false,
     val showRemindersSheet: Boolean = false,
@@ -492,6 +500,8 @@ data class YunaUiState(
     val chattyModeEnabled: Boolean = false,
     val appUpdate: AppUpdateUiState = AppUpdateUiState(),
     val vrmState: VrmStageState = VrmStageState(),
+    val avatarMask: AvatarMaskState = AvatarMaskState(),
+    val showAvatarStageScreen: Boolean = false,
     val activeReaction: YunaAnimationSet? = null,
     val previewAnimationSet: YunaAnimationSet? = null,
     val snackMessage: String? = null,

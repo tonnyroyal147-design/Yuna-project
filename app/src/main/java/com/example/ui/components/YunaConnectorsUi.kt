@@ -478,6 +478,29 @@ fun ConnectorEditorDialog(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
             ) {
+                if (initial == null) {
+                    Text("Tap one to fill everything in", style = MaterialTheme.typography.labelSmall)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            Triple("DeepWiki", "https://mcp.deepwiki.com/mcp", "Answers about open-source projects. No key."),
+                            Triple("Context7", "https://mcp.context7.com/mcp", "Up-to-date coding documentation."),
+                            Triple("Hugging Face", "https://huggingface.co/mcp", "Search AI models and datasets."),
+                            Triple("GitHub", "https://api.githubcopilot.com/mcp/", "Your repositories. Needs your GitHub token.")
+                        ).forEach { (title, url, about) ->
+                            FilterChip(
+                                selected = endpointUrl == url,
+                                onClick = {
+                                    name = title
+                                    endpointUrl = url
+                                    description = about
+                                    kind = ConnectorKind.MCP_REMOTE
+                                },
+                                label = { Text(title) }
+                            )
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },

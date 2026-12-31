@@ -55,6 +55,8 @@ class YunaTtsRouter(
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    @Volatile
+    private var ttsInitDeferred: CompletableDeferred<Boolean> = CompletableDeferred()
     private var activeEnginePkg: String = ""
     private var activeSpeechJob: Job? = null
     private var activeSettings: VoiceSettingsState = VoiceSettingsState()
@@ -106,6 +108,9 @@ class YunaTtsRouter(
                 tts?.shutdown()
             }
             ttsReady = false
+            val initDeferred = CompletableDeferred<Boolean>()
+            ttsInitDeferred.complete(false)
+            ttsInitDeferred = initDeferred
             val listener = TextToSpeech.OnInitListener { status ->
                 if (status == TextToSpeech.SUCCESS) {
                     val engine = tts
@@ -145,6 +150,7 @@ class YunaTtsRouter(
                         refreshPhoneCatalog()
                     }
                 }
+                initDeferred.complete(ttsReady)
             }
             tts = if (cleaned.isNotBlank()) {
                 TextToSpeech(appContext, listener, cleaned)
@@ -255,6 +261,8 @@ class YunaTtsRouter(
         text: String,
         expression: YunaExpression = YunaExpression.TALKING,
         overrideProfile: VoiceProfile? = null,
+        overrideLanguageTag: String? = null,
+        awaitCompletion: Boolean = false,
         onComplete: (() -> Unit)? = null
     ) {
         val clean = sanitizeText(text)
@@ -270,7 +278,15 @@ class YunaTtsRouter(
 
         activeSpeechJob = scope.launch {
             try {
-                speakInternal(clean, expression, settings, profile, awaitCompletion = false, privateMode = enforcePrivate)
+                speakInternal(
+                    cleanText = clean,
+                    expression = expression,
+                    settings = settings,
+                    profile = profile,
+                    awaitCompletion = awaitCompletion,
+                    privateMode = enforcePrivate,
+                    overrideLanguageTag = overrideLanguageTag
+                )
             } finally {
                 onComplete?.let { cb -> mainHandler.post { cb() } }
             }
@@ -281,14 +297,23 @@ class YunaTtsRouter(
         text: String,
         settings: VoiceSettingsState = activeSettings,
         expression: YunaExpression = YunaExpression.TALKING,
-        privateMode: Boolean = privateModeEnabled
+        privateMode: Boolean = privateModeEnabled,
+        overrideLanguageTag: String? = null
     ) {
         val clean = sanitizeText(text)
         if (clean.isBlank()) return
         activeSettings = settings
         activeExpression = expression
         val profile = settings.resolveSelectedProfile()
-        speakInternal(clean, expression, settings, profile, awaitCompletion = true, privateMode = privateMode)
+        speakInternal(
+            cleanText = clean,
+            expression = expression,
+            settings = settings,
+            profile = profile,
+            awaitCompletion = true,
+            privateMode = privateMode,
+            overrideLanguageTag = overrideLanguageTag
+        )
     }
 
     private suspend fun speakInternal(
@@ -297,21 +322,36 @@ class YunaTtsRouter(
         settings: VoiceSettingsState,
         profile: VoiceProfile,
         awaitCompletion: Boolean,
-        privateMode: Boolean
+        privateMode: Boolean,
+        overrideLanguageTag: String? = null
     ) {
+        val targetLang = CallerLanguageResolver.resolveTargetLanguage(
+            overrideTag = overrideLanguageTag ?: settings.preferredLanguageTag,
+            autoSwitch = settings.autoSwitchLanguage,
+            callerNumber = null,
+            spokenOrTextSample = cleanText
+        )
         when (profile.source) {
             VoiceSource.PHONE -> {
-                speakWithPhoneTts(cleanText, expression, settings, profile, awaitCompletion, privateMode)
+                speakWithPhoneTts(
+                    text = cleanText,
+                    expression = expression,
+                    settings = settings,
+                    profile = profile,
+                    awaitCompletion = awaitCompletion,
+                    privateMode = privateMode,
+                    targetLanguageTag = targetLang.bcp47Tag
+                )
             }
             VoiceSource.GEMINI_TTS -> {
                 if (privateMode) {
                     notifyFallback(profile, "Private mode keeps speech strictly on-device")
-                    speakWithPhoneTts(cleanText, expression, settings, null, awaitCompletion, privateMode = true)
+                    speakWithPhoneTts(cleanText, expression, settings, null, awaitCompletion, privateMode = true, targetLanguageTag = targetLang.bcp47Tag)
                     return
                 }
                 if (!OnlineTtsSynthesizer.isOnline(appContext)) {
                     notifyFallback(profile, "you're offline")
-                    speakWithPhoneTts(cleanText, expression, settings, null, awaitCompletion, privateMode = false)
+                    speakWithPhoneTts(cleanText, expression, settings, null, awaitCompletion, privateMode = false, targetLanguageTag = targetLang.bcp47Tag)
                     return
                 }
                 mainHandler.post { onSpeakingChanged(true) }
@@ -319,13 +359,14 @@ class YunaTtsRouter(
                     text = cleanText,
                     voiceName = profile.geminiVoiceName,
                     stylePrompt = settings.stylePrompt,
-                    speed = settings.speed
+                    speed = settings.speed,
+                    languageCode = targetLang.bcp47Tag
                 )
                 val audio = res.getOrNull()
                 if (audio == null) {
                     val reason = res.exceptionOrNull()?.message?.take(60) ?: "request failed"
                     notifyFallback(profile, reason)
-                    speakWithPhoneTts(cleanText, expression, settings, null, awaitCompletion, privateMode = false)
+                    speakWithPhoneTts(cleanText, expression, settings, null, awaitCompletion, privateMode = false, targetLanguageTag = targetLang.bcp47Tag)
                     return
                 }
                 val (pcm, sr) = if (audio.format == "wav") {
@@ -337,24 +378,24 @@ class YunaTtsRouter(
                 mainHandler.post { onSpeakingChanged(false) }
                 if (playRes.isFailure) {
                     notifyFallback(profile, "audio playback error")
-                    speakWithPhoneTts(cleanText, expression, settings, null, awaitCompletion, privateMode = false)
+                    speakWithPhoneTts(cleanText, expression, settings, null, awaitCompletion, privateMode = false, targetLanguageTag = targetLang.bcp47Tag)
                 }
             }
             VoiceSource.ELEVEN_LABS -> {
                 if (privateMode) {
                     notifyFallback(profile, "Private mode keeps speech strictly on-device")
-                    speakWithPhoneTts(cleanText, expression, settings, null, awaitCompletion, privateMode = true)
+                    speakWithPhoneTts(cleanText, expression, settings, null, awaitCompletion, privateMode = true, targetLanguageTag = targetLang.bcp47Tag)
                     return
                 }
                 if (!OnlineTtsSynthesizer.isOnline(appContext)) {
                     notifyFallback(profile, "you're offline")
-                    speakWithPhoneTts(cleanText, expression, settings, null, awaitCompletion, privateMode = false)
+                    speakWithPhoneTts(cleanText, expression, settings, null, awaitCompletion, privateMode = false, targetLanguageTag = targetLang.bcp47Tag)
                     return
                 }
                 val apiKey = keyStore.getNamedKey(OnlineTtsSynthesizer.ELEVEN_KEY_SLOT).orEmpty()
                 if (apiKey.isBlank()) {
                     notifyFallback(profile, "no ElevenLabs API key saved")
-                    speakWithPhoneTts(cleanText, expression, settings, null, awaitCompletion, privateMode)
+                    speakWithPhoneTts(cleanText, expression, settings, null, awaitCompletion, privateMode, targetLanguageTag = targetLang.bcp47Tag)
                     return
                 }
                 mainHandler.post { onSpeakingChanged(true) }
@@ -363,13 +404,14 @@ class YunaTtsRouter(
                     voiceId = profile.elevenVoiceId,
                     apiKey = apiKey,
                     stylePrompt = settings.stylePrompt,
-                    speed = settings.speed
+                    speed = settings.speed,
+                    languageCode = if (targetLang.confidence >= 0.6f) targetLang.iso639 else null
                 )
                 val audio = res.getOrNull()
                 if (audio == null) {
                     val reason = res.exceptionOrNull()?.message?.take(60) ?: "request failed"
                     notifyFallback(profile, reason)
-                    speakWithPhoneTts(cleanText, expression, settings, null, awaitCompletion, privateMode)
+                    speakWithPhoneTts(cleanText, expression, settings, null, awaitCompletion, privateMode, targetLanguageTag = targetLang.bcp47Tag)
                     return
                 }
                 val playRes = pcmPlayer.playEncodedAudio(
@@ -381,14 +423,14 @@ class YunaTtsRouter(
                 mainHandler.post { onSpeakingChanged(false) }
                 if (playRes.isFailure) {
                     notifyFallback(profile, "MP3 decode failed")
-                    speakWithPhoneTts(cleanText, expression, settings, null, awaitCompletion, privateMode)
+                    speakWithPhoneTts(cleanText, expression, settings, null, awaitCompletion, privateMode, targetLanguageTag = targetLang.bcp47Tag)
                 }
             }
             VoiceSource.SHERPA_PIPER -> {
                 val piper = profile.piperVoice
                 if (piper == null) {
                     notifyFallback(profile, "voice files missing")
-                    speakWithPhoneTts(cleanText, expression, settings, null, awaitCompletion, privateMode)
+                    speakWithPhoneTts(cleanText, expression, settings, null, awaitCompletion, privateMode, targetLanguageTag = targetLang.bcp47Tag)
                     return
                 }
                 mainHandler.post { onSpeakingChanged(true) }
@@ -397,7 +439,7 @@ class YunaTtsRouter(
                 if (pcmAudio == null) {
                     val reason = synth.exceptionOrNull()?.message?.take(65) ?: "engine error"
                     notifyFallback(profile, reason)
-                    speakWithPhoneTts(cleanText, expression, settings, null, awaitCompletion, privateMode)
+                    speakWithPhoneTts(cleanText, expression, settings, null, awaitCompletion, privateMode, targetLanguageTag = targetLang.bcp47Tag)
                     return
                 }
                 val playRes = pcmPlayer.playPcm16(
@@ -408,7 +450,7 @@ class YunaTtsRouter(
                 mainHandler.post { onSpeakingChanged(false) }
                 if (playRes.isFailure) {
                     notifyFallback(profile, "audio playback error")
-                    speakWithPhoneTts(cleanText, expression, settings, null, awaitCompletion, privateMode)
+                    speakWithPhoneTts(cleanText, expression, settings, null, awaitCompletion, privateMode, targetLanguageTag = targetLang.bcp47Tag)
                 }
             }
         }
@@ -420,11 +462,15 @@ class YunaTtsRouter(
         settings: VoiceSettingsState,
         profile: VoiceProfile?,
         awaitCompletion: Boolean,
-        privateMode: Boolean
+        privateMode: Boolean,
+        targetLanguageTag: String = "en-US"
     ) {
         if (!ttsReady) {
-            mainHandler.post { onSpeakingChanged(false) }
-            return
+            val ready = withTimeoutOrNull(3_000L) { ttsInitDeferred.await() } ?: false
+            if (!ready) {
+                mainHandler.post { onSpeakingChanged(false) }
+                return
+            }
         }
         val utteranceId = UUID.randomUUID().toString()
         val deferred = if (awaitCompletion) CompletableDeferred<Unit>() else null
@@ -432,18 +478,69 @@ class YunaTtsRouter(
 
         mainHandler.post {
             val engine = tts ?: return@post
-            if (profile != null && profile.androidVoiceName.isNotBlank()) {
+            val offlineOnly = privateMode || !OnlineTtsSynthesizer.isOnline(appContext)
+            val targetLocale = Locale.forLanguageTag(targetLanguageTag)
+            val targetIso = targetLocale.language.lowercase()
+
+            val appliedVoice = if (settings.autoSwitchLanguage && targetIso.isNotBlank() && targetIso != "en") {
                 runCatching {
-                    val match = engine.voices?.firstOrNull { it.name == profile.androidVoiceName }
-                    if (match != null && (!privateMode || !match.isNetworkConnectionRequired)) {
-                        engine.voice = match
-                    } else if (privateMode && match?.isNetworkConnectionRequired == true) {
-                        selectDefaultCuteVoice(engine)
+                    val matching = engine.voices?.filter { v ->
+                        v.locale?.language?.equals(targetIso, ignoreCase = true) == true &&
+                            (!offlineOnly || !v.isNetworkConnectionRequired)
+                    }.orEmpty()
+                    val best = matching.maxByOrNull { v ->
+                        var score = 0
+                        if (v.locale?.country.equals(targetLocale.country, ignoreCase = true)) score += 3
+                        if (!v.isNetworkConnectionRequired) score += 2
+                        if (v.quality >= Voice.QUALITY_HIGH) score += 2
+                        score
+                    }
+                    if (best != null) {
+                        engine.voice = best
+                        true
+                    } else if (!offlineOnly) {
+                        val langRes = engine.setLanguage(targetLocale)
+                        langRes != TextToSpeech.LANG_MISSING_DATA && langRes != TextToSpeech.LANG_NOT_SUPPORTED
+                    } else {
+                        false
+                    }
+                }.getOrDefault(false)
+            } else {
+                false
+            }
+
+            if (!appliedVoice) {
+                if (profile != null && profile.androidVoiceName.isNotBlank()) {
+                    runCatching {
+                        val match = engine.voices?.firstOrNull { it.name == profile.androidVoiceName }
+                        if (match != null && (!offlineOnly || !match.isNetworkConnectionRequired)) {
+                            engine.voice = match
+                        } else if (offlineOnly && (match == null || match.isNetworkConnectionRequired)) {
+                            selectDefaultCuteVoice(engine)
+                        }
+                    }
+                } else if (offlineOnly && engine.voice?.isNetworkConnectionRequired == true) {
+                    selectDefaultCuteVoice(engine)
+                } else if (targetIso == "en") {
+                    runCatching {
+                        if (offlineOnly) {
+                            val enOffline = engine.voices?.firstOrNull {
+                                it.locale?.language.equals("en", ignoreCase = true) && !it.isNetworkConnectionRequired
+                            }
+                            if (enOffline != null) engine.voice = enOffline else engine.setLanguage(Locale.US)
+                        } else {
+                            engine.setLanguage(Locale.US)
+                        }
                     }
                 }
-            } else if (privateMode && engine.voice?.isNetworkConnectionRequired == true) {
-                selectDefaultCuteVoice(engine)
             }
+
+            // Apply calibrated local user voice pitch factor when a local calibrated profile is selected
+            val localCalibratedPitch = if (profile?.id?.startsWith("myvoice:") == true) {
+                val rawId = profile.id.removePrefix("myvoice:")
+                settings.userVoiceProfiles.firstOrNull { it.id == rawId }?.suggestedPitchFactor
+            } else null
+
             val (stylePitch, styleRate) = VoiceStyleHelper.phonePitchRateNudge(settings.stylePrompt)
             val exprPitch = when (expression) {
                 YunaExpression.HAPPY -> 0.08f
@@ -459,7 +556,8 @@ class YunaTtsRouter(
                 YunaExpression.SLEEPY -> -0.12f
                 else -> 0f
             }
-            val finalPitch = (settings.pitch + pitchOffset + exprPitch + stylePitch).coerceIn(0.65f, 1.65f)
+            val basePitch = localCalibratedPitch ?: settings.pitch
+            val finalPitch = (basePitch + pitchOffset + exprPitch + stylePitch).coerceIn(0.65f, 1.65f)
             val finalRate = (settings.speed + exprRate + styleRate).coerceIn(0.6f, 1.6f)
             engine.setPitch(finalPitch)
             engine.setSpeechRate(finalRate)
@@ -504,7 +602,26 @@ class YunaTtsRouter(
         }
     }
 
+    fun countOfflinePhoneVoices(): Int {
+        val voices = runCatching { tts?.voices }.getOrNull() ?: return activeSettings.visiblePhoneVoices().count { !it.isNetworkRequired }
+        return voices.count { !it.isNetworkConnectionRequired }
+    }
+
+    fun isLanguageOfflineReady(languageTag: String): Boolean {
+        if (languageTag == "auto" || languageTag.isBlank()) return true
+        val locale = Locale.forLanguageTag(languageTag)
+        val iso = locale.language.lowercase(Locale.ROOT)
+        val voices = runCatching { tts?.voices }.getOrNull()
+        if (voices != null) {
+            return voices.any { v ->
+                !v.isNetworkConnectionRequired && v.locale?.language?.equals(iso, ignoreCase = true) == true
+            }
+        }
+        return activeSettings.visiblePhoneVoices().any { !it.isNetworkRequired }
+    }
+
     fun release() {
+        ttsInitDeferred.complete(false)
         stop()
         sherpaEngine.release()
         scope.cancel()

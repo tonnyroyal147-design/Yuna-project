@@ -1,14 +1,13 @@
 package com.example.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,15 +22,27 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Chat
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.BroadcastOnPersonal
+import androidx.compose.material.icons.rounded.CameraFront
+import androidx.compose.material.icons.rounded.CameraRear
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FaceRetouchingNatural
 import androidx.compose.material.icons.rounded.Games
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
-import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.ScreenShare
+import androidx.compose.material.icons.rounded.StayCurrentLandscape
+import androidx.compose.material.icons.rounded.StayCurrentPortrait
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -55,20 +66,52 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.model.StreamAlert
-import com.example.model.StreamAlertType
+import com.example.model.AvatarMaskBackdrop
+import com.example.model.AvatarMaskExpression
+import com.example.model.AvatarMaskPersona
+import com.example.model.AvatarMaskState
+import com.example.model.DestinationLiveStatus
+import com.example.model.StreamCaptureSource
+import com.example.model.StreamConnectionPhase
+import com.example.model.StreamOrientationMode
+import com.example.model.StreamSocialPlatform
 import com.example.model.StreamingState
+import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+private fun formatDurationMmSs(durationMs: Long): String {
+    val totalSec = (durationMs / 1000L).coerceAtLeast(0L)
+    val mins = totalSec / 60L
+    val secs = totalSec % 60L
+    return String.format(Locale.US, "%02d:%02d", mins, secs)
+}
+
+private fun formatBytesCompact(bytes: Long): String {
+    if (bytes <= 0L) return "0 KB"
+    val kb = bytes / 1024.0
+    if (kb < 1024.0) return String.format(Locale.US, "%.0f KB", kb)
+    val mb = kb / 1024.0
+    return String.format(Locale.US, "%.1f MB", mb)
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun YunaStreamingStudioSheet(
     state: StreamingState,
+    onSelectPlatform: (StreamSocialPlatform) -> Unit = {},
+    onToggleDestination: (StreamSocialPlatform, Boolean) -> Unit = { _, _ -> },
+    onSaveDestinationConfig: (StreamSocialPlatform, String, String) -> Unit = { _, _, _ -> },
+    onTestDestination: (StreamSocialPlatform, String, String) -> Unit = { _, _, _ -> },
+    onSelectCaptureSource: (StreamCaptureSource) -> Unit = {},
+    onSelectOrientation: (StreamOrientationMode) -> Unit = {},
+    onOpenSocialLiveApp: (StreamSocialPlatform) -> Unit = {},
+    onOpenSocialDashboard: (StreamSocialPlatform) -> Unit = {},
+    onConnectTwitchChat: (String) -> Unit = {},
+    onDisconnectTwitchChat: () -> Unit = {},
     onStartStream: (rtmpUrl: String, streamKey: String, resolution: String, bitrate: Int, mic: Boolean, gameAudio: Boolean) -> Unit,
     onStopStream: () -> Unit,
     onToggleFloatingOverlay: (Boolean) -> Unit = {},
@@ -76,15 +119,29 @@ fun YunaStreamingStudioSheet(
     onRequestNextCoachTip: () -> Unit = {},
     onDismissAlert: () -> Unit = {},
     onTriggerTestAlert: () -> Unit = {},
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    avatarMask: AvatarMaskState = AvatarMaskState(),
+    onToggleAvatarMask: (Boolean) -> Unit = {},
+    onSelectAvatarPersona: (AvatarMaskPersona) -> Unit = {},
+    onSelectAvatarBackdrop: (AvatarMaskBackdrop) -> Unit = {},
+    onSelectAvatarExpression: (AvatarMaskExpression) -> Unit = {},
+    onToggleAvatarFaceTracking: (Boolean) -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var rtmpUrl by remember { mutableStateOf(state.rtmpUrl) }
-    var streamKey by remember { mutableStateOf("") }
+    val selectedPlatform = state.selectedPlatform
+    val activeDest = state.destinations[selectedPlatform]
+
+    var rtmpUrl by remember(selectedPlatform) {
+        mutableStateOf(activeDest?.rtmpUrl?.ifBlank { selectedPlatform.defaultRtmpUrl } ?: state.rtmpUrl)
+    }
+    var streamKey by remember(selectedPlatform) { mutableStateOf("") }
     var resolution by remember { mutableStateOf(state.resolution) }
     var bitrate by remember { mutableStateOf(state.bitrateKbps.toString()) }
     var includeMic by remember { mutableStateOf(state.includeMic) }
     var includeGameAudio by remember { mutableStateOf(state.includeGameAudio) }
+    var twitchChannelInput by remember(state.twitchChatChannel) {
+        mutableStateOf(state.twitchChatChannel)
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -114,27 +171,33 @@ fun YunaStreamingStudioSheet(
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Game Streaming Studio",
+                        text = "Multi-Social Live Studio",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "HD broadcast companion, floating HUD overlay & live chat coach",
+                        text = "Hardware H.264/AAC RTMP & RTMPS encoder for all social apps",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
-            // Status Card
+            // Live Broadcast Telemetry Card
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = if (state.isActive) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
-                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                color = when {
+                    state.errorMessage != null -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
+                    state.isActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                },
                 border = BorderStroke(
                     1.dp,
-                    if (state.isActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                    else MaterialTheme.colorScheme.outlineVariant
+                    when {
+                        state.errorMessage != null -> MaterialTheme.colorScheme.error.copy(alpha = 0.6f)
+                        state.isActive -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                        else -> MaterialTheme.colorScheme.outlineVariant
+                    }
                 ),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -143,29 +206,371 @@ fun YunaStreamingStudioSheet(
                     modifier = Modifier.padding(14.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        val statusBadge = when {
+                            state.isActive && state.connectionPhase == StreamConnectionPhase.LIVE ->
+                                "LIVE · ${formatDurationMmSs(state.streamDurationMs)}"
+                            state.isActive ->
+                                "${state.connectionPhase.label.uppercase(Locale.US)}…"
+                            else -> state.connectionPhase.label
+                        }
                         Text(
-                            text = if (state.isActive) "🔴 LIVE ON AIR" else "⚪ Ready to Broadcast",
+                            text = statusBadge,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = if (state.isActive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f)
                         )
-                        if (state.isActive) {
+                        val activeDestCount = state.simulcastActiveCount.coerceAtLeast(
+                            state.destinations.values.count { it.enabled }
+                        )
+                        Text(
+                            text = "$activeDestCount platform${if (activeDestCount == 1) "" else "s"} • ${state.resolution}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    Text(
+                        text = if (state.isActive) {
+                            "${state.actualBitrateKbps} kbps • ${state.gameFps} FPS • Sent ${formatBytesCompact(state.bytesSent)}" +
+                                if (state.droppedFrames > 0) " • ${state.droppedFrames} dropped" else ""
+                        } else {
+                            state.streamHealth
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+
+                    state.errorMessage?.takeIf { it.isNotBlank() }?.let { err ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(16.dp)
+                            )
                             Text(
-                                text = "${state.viewersCount} viewers · ${state.resolution}",
+                                text = err,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
+                                color = MaterialTheme.colorScheme.error
                             )
                         }
                     }
-                    if (state.isActive) {
-                        Text(
-                            text = "${state.streamHealth} • ${state.gameFps} FPS",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface
+                }
+            }
+
+            // All-Socials Platform Strip
+            Text(
+                text = "Social Platforms (tap to configure or multi-stream)",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold
+            )
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+            ) {
+                StreamSocialPlatform.entries.forEach { platform ->
+                    val dest = state.destinations[platform]
+                    val isSelected = platform == selectedPlatform
+                    val isEnabled = dest?.enabled == true
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { onSelectPlatform(platform) },
+                        label = {
+                            Text(
+                                text = if (isEnabled) "${platform.shortName} • ON" else platform.shortName,
+                                maxLines = 1
+                            )
+                        },
+                        leadingIcon = if (dest?.status == DestinationLiveStatus.LIVE) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        } else null,
+                        modifier = Modifier.testTag("stream_platform_${platform.id}")
+                    )
+                }
+            }
+
+            // Selected Platform Card (Simulcast toggle, RTMP/Key, Test, Native App Launch)
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(14.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = selectedPlatform.displayName,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = selectedPlatform.setupHint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = activeDest?.enabled ?: true,
+                            onCheckedChange = { enabled ->
+                                onToggleDestination(selectedPlatform, enabled)
+                            },
+                            modifier = Modifier.testTag("toggle_simulcast_dest")
                         )
                     }
+
+                    OutlinedTextField(
+                        value = rtmpUrl,
+                        onValueChange = { rtmpUrl = it },
+                        label = { Text("${selectedPlatform.shortName} RTMP / RTMPS URL") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("rtmp_url_input")
+                    )
+
+                    val keySavedForPlatform = activeDest?.hasSavedKey == true || state.hasKeySaved
+                    OutlinedTextField(
+                        value = streamKey,
+                        onValueChange = { streamKey = it },
+                        label = {
+                            Text(
+                                if (keySavedForPlatform) {
+                                    "${selectedPlatform.shortName} Stream Key (Saved in Keystore)"
+                                } else {
+                                    "${selectedPlatform.shortName} Stream Key (Encrypted in Keystore)"
+                                }
+                            )
+                        },
+                        placeholder = {
+                            Text(
+                                if (keySavedForPlatform) {
+                                    "Saved securely — paste a new key only to replace"
+                                } else {
+                                    "Paste stream key from ${selectedPlatform.shortName}"
+                                }
+                            )
+                        },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("stream_key_input")
+                    )
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                onSaveDestinationConfig(selectedPlatform, rtmpUrl.trim(), streamKey.trim())
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("btn_save_stream_config")
+                        ) {
+                            Text("Save")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                onTestDestination(selectedPlatform, rtmpUrl.trim(), streamKey.trim())
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("btn_test_rtmp")
+                        ) {
+                            Icon(Icons.Rounded.NetworkCheck, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Test RTMP")
+                        }
+                        OutlinedButton(
+                            onClick = { onOpenSocialDashboard(selectedPlatform) },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("btn_open_social_dashboard")
+                        ) {
+                            Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Get Key")
+                        }
+                        if (selectedPlatform.appPackages.isNotEmpty()) {
+                            OutlinedButton(
+                                onClick = { onOpenSocialLiveApp(selectedPlatform) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("btn_open_social_app")
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Open ${selectedPlatform.shortName} App")
+                            }
+                        }
+                    }
+
+                    // Active simulcast summary badges
+                    val enabledDestinations = state.destinations.values.filter { it.enabled }
+                    if (enabledDestinations.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            enabledDestinations.forEach { dest ->
+                                val detailText = when (dest.status) {
+                                    DestinationLiveStatus.LIVE -> "${dest.platform.shortName}: LIVE"
+                                    DestinationLiveStatus.CONNECTING -> "${dest.platform.shortName}: Connecting"
+                                    DestinationLiveStatus.ERROR -> "${dest.platform.shortName}: ${dest.statusDetail.ifBlank { "Error" }}"
+                                    DestinationLiveStatus.IDLE ->
+                                        if (dest.hasSavedKey) "${dest.platform.shortName}: Key ready"
+                                        else "${dest.platform.shortName}: Needs key"
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = when (dest.status) {
+                                        DestinationLiveStatus.LIVE -> MaterialTheme.colorScheme.primaryContainer
+                                        DestinationLiveStatus.ERROR -> MaterialTheme.colorScheme.errorContainer
+                                        else -> MaterialTheme.colorScheme.surface
+                                    }
+                                ) {
+                                    Text(
+                                        text = detailText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
+            }
+
+            // Capture Source & Aspect Ratio
+            Text("Video Source & Orientation", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                StreamCaptureSource.entries.forEach { source ->
+                    val icon = when (source) {
+                        StreamCaptureSource.SCREEN -> Icons.Rounded.ScreenShare
+                        StreamCaptureSource.CAMERA_FRONT -> Icons.Rounded.CameraFront
+                        StreamCaptureSource.CAMERA_BACK -> Icons.Rounded.CameraRear
+                        StreamCaptureSource.AVATAR_VTUBER -> Icons.Rounded.FaceRetouchingNatural
+                    }
+                    FilterChip(
+                        selected = state.captureSource == source,
+                        onClick = { onSelectCaptureSource(source) },
+                        label = { Text(source.label) },
+                        leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        modifier = Modifier.testTag("stream_source_${source.id}")
+                    )
+                }
+            }
+
+            if (state.captureSource == StreamCaptureSource.AVATAR_VTUBER) {
+                AvatarIdentityMaskCard(
+                    state = avatarMask,
+                    title = "VTuber Stream Avatar",
+                    subtitle = "Broadcast this voice-synced character instead of your face across Twitch, YouTube, Kick & socials.",
+                    showCallButtons = false,
+                    onToggleMask = onToggleAvatarMask,
+                    onSelectPersona = onSelectAvatarPersona,
+                    onSelectBackdrop = onSelectAvatarBackdrop,
+                    onSelectExpression = onSelectAvatarExpression,
+                    onToggleFaceTracking = onToggleAvatarFaceTracking
+                )
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                StreamOrientationMode.entries.forEach { ori ->
+                    val icon = when (ori) {
+                        StreamOrientationMode.AUTO -> Icons.Rounded.PhoneAndroid
+                        StreamOrientationMode.LANDSCAPE_16_9 -> Icons.Rounded.StayCurrentLandscape
+                        StreamOrientationMode.PORTRAIT_9_16 -> Icons.Rounded.StayCurrentPortrait
+                    }
+                    FilterChip(
+                        selected = state.orientationMode == ori,
+                        onClick = { onSelectOrientation(ori) },
+                        label = { Text(ori.label) },
+                        leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        modifier = Modifier.testTag("stream_orientation_${ori.id}")
+                    )
+                }
+            }
+
+            // Resolution & Bitrate
+            Text("Resolution & Quality", style = MaterialTheme.typography.labelSmall)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                listOf("480p 30fps", "720p 30fps", "720p 60fps", "1080p 60fps").forEach { res ->
+                    FilterChip(
+                        selected = resolution == res,
+                        onClick = { resolution = res },
+                        label = { Text(res) },
+                        modifier = Modifier.testTag("stream_res_${res.replace(" ", "_")}")
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = bitrate,
+                onValueChange = { bitrate = it.filter { ch -> ch.isDigit() } },
+                label = { Text("Video Bitrate (kbps)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Include Microphone Audio", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                Switch(checked = includeMic, onCheckedChange = { includeMic = it })
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Rounded.Videocam, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (state.captureSource.requiresCamera) {
+                        "Screen Audio (inactive in Camera mode)"
+                    } else {
+                        "Include Internal Game & App Audio"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(
+                    checked = includeGameAudio,
+                    enabled = !state.captureSource.requiresCamera,
+                    onCheckedChange = { includeGameAudio = it }
+                )
             }
 
             // Floating Overlay & Gaming Coach Companion Row
@@ -183,7 +588,7 @@ fun YunaStreamingStudioSheet(
                         Icon(Icons.Rounded.Games, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Gaming Floating Overlay HUD",
+                            text = "Floating Stream Companion HUD",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.weight(1f)
@@ -195,7 +600,7 @@ fun YunaStreamingStudioSheet(
                         )
                     }
                     Text(
-                        text = "Pins a non-intrusive stream companion widget with live chat ticker, viewer counter, and alert popups over your game.",
+                        text = "Shows real bitrate, live uptime, mic toggle, and incoming chat over your game or social app.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -213,7 +618,9 @@ fun YunaStreamingStudioSheet(
                         )
                         OutlinedButton(
                             onClick = onTriggerTestAlert,
-                            modifier = Modifier.testTag("btn_test_alert")
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("btn_test_alert")
                         ) {
                             Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
@@ -232,7 +639,7 @@ fun YunaStreamingStudioSheet(
                                 modifier = Modifier.padding(8.dp)
                             ) {
                                 Text(
-                                    text = "💡 ${state.latestCoachTip}",
+                                    text = state.latestCoachTip,
                                     style = MaterialTheme.typography.bodySmall,
                                     modifier = Modifier.weight(1f)
                                 )
@@ -248,73 +655,54 @@ fun YunaStreamingStudioSheet(
                 }
             }
 
-            // RTMP URL & Key Inputs
-            OutlinedTextField(
-                value = rtmpUrl,
-                onValueChange = { rtmpUrl = it },
-                label = { Text("RTMP Server URL") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag("rtmp_url_input")
-            )
-
-            OutlinedTextField(
-                value = streamKey,
-                onValueChange = { streamKey = it },
-                label = { Text("Stream Key (kept in Keystore)") },
-                visualTransformation = PasswordVisualTransformation(),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag("stream_key_input")
-            )
-
-            Text("Resolution & Quality", style = MaterialTheme.typography.labelSmall)
+            // Real Twitch IRC Live Chat Feed
+            Text("Live Twitch Chat Bridge", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
             Row(
+                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                listOf("720p 60fps", "1080p 60fps", "4K 60fps").forEach { res ->
-                    FilterChip(
-                        selected = resolution == res,
-                        onClick = { resolution = res },
-                        label = { Text(res) }
-                    )
+                OutlinedTextField(
+                    value = twitchChannelInput,
+                    onValueChange = { twitchChannelInput = it },
+                    label = { Text("Twitch Channel Name") },
+                    placeholder = { Text("e.g. your_channel") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("twitch_chat_channel_input")
+                )
+                OutlinedButton(
+                    onClick = {
+                        if (state.isTwitchChatConnected) {
+                            onDisconnectTwitchChat()
+                        } else {
+                            onConnectTwitchChat(twitchChannelInput)
+                        }
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("btn_connect_twitch_chat")
+                ) {
+                    Text(if (state.isTwitchChatConnected) "Disconnect" else "Connect")
                 }
             }
 
-            OutlinedTextField(
-                value = bitrate,
-                onValueChange = { bitrate = it },
-                label = { Text("Bitrate (kbps)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Include Microphone commentary", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                Switch(checked = includeMic, onCheckedChange = { includeMic = it })
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Rounded.Videocam, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Include Game Audio & Screen Capture", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                Switch(checked = includeGameAudio, onCheckedChange = { includeGameAudio = it })
-            }
-
-            // Live Stream Chat Preview
             if (state.chatFeed.isNotEmpty()) {
-                Text("Live Stream Chat Preview", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 140.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 150.dp)
                 ) {
                     Column(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.padding(10.dp).verticalScroll(rememberScrollState())
+                        modifier = Modifier
+                            .padding(10.dp)
+                            .verticalScroll(rememberScrollState())
                     ) {
-                        state.chatFeed.takeLast(6).forEach { msg ->
+                        state.chatFeed.takeLast(12).forEach { msg ->
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
                                     text = "${msg.sender}:",
@@ -340,22 +728,39 @@ fun YunaStreamingStudioSheet(
                     Button(
                         onClick = onStopStream,
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                        modifier = Modifier.weight(1f).testTag("stop_stream_button")
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("stop_stream_button")
                     ) {
-                        Text("Stop Streaming")
+                        Text("Stop Live Broadcast")
                     }
                 } else {
+                    val activeCount = state.destinations.values.count { it.enabled }.coerceAtLeast(1)
                     Button(
                         onClick = {
-                            val br = bitrate.toIntOrNull() ?: 4500
+                            val br = bitrate.toIntOrNull() ?: 3500
                             onStartStream(rtmpUrl.trim(), streamKey.trim(), resolution, br, includeMic, includeGameAudio)
                         },
-                        modifier = Modifier.weight(1f).testTag("start_stream_button")
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("start_stream_button")
                     ) {
-                        Text("Start HD Stream")
+                        Icon(Icons.Rounded.BroadcastOnPersonal, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (activeCount > 1) "Go Live ($activeCount Socials)"
+                            else "Go Live (${selectedPlatform.shortName})"
+                        )
                     }
                 }
-                TextButton(onClick = onDismiss, modifier = Modifier.weight(0.5f)) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .weight(0.45f)
+                        .heightIn(min = 48.dp)
+                ) {
                     Text("Close")
                 }
             }
@@ -364,7 +769,7 @@ fun YunaStreamingStudioSheet(
 }
 
 /**
- * Compact floating overlay companion HUD displayed over the game during live stream.
+ * Compact floating overlay companion HUD displayed over games or social apps during live broadcast.
  */
 @Composable
 fun YunaGamingFloatingOverlay(
@@ -377,7 +782,11 @@ fun YunaGamingFloatingOverlay(
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-        border = BorderStroke(1.5.dp, if (state.isActive) MaterialTheme.colorScheme.error.copy(alpha = 0.7f) else MaterialTheme.colorScheme.primary),
+        border = BorderStroke(
+            1.5.dp,
+            if (state.isActive) MaterialTheme.colorScheme.error.copy(alpha = 0.7f)
+            else MaterialTheme.colorScheme.primary
+        ),
         tonalElevation = 8.dp,
         modifier = modifier
             .padding(12.dp)
@@ -389,7 +798,6 @@ fun YunaGamingFloatingOverlay(
                 .padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Header Row: Live badge, viewers, mic toggle, open studio
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
@@ -401,16 +809,23 @@ fun YunaGamingFloatingOverlay(
                 ) {}
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = if (state.isActive) "LIVE" else "STREAM HUD",
+                    text = if (state.isActive) "LIVE" else "HUD",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = if (state.isActive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
                 )
                 Spacer(Modifier.width(6.dp))
+                val metricText = if (state.isActive) {
+                    "${formatDurationMmSs(state.streamDurationMs)} • ${state.actualBitrateKbps} kbps"
+                } else {
+                    "${state.selectedPlatform.shortName} • Ready"
+                }
                 Text(
-                    text = "👥 ${state.viewersCount}",
+                    text = metricText,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
 
@@ -438,7 +853,6 @@ fun YunaGamingFloatingOverlay(
                 }
             }
 
-            // Stream Alert Pop-up Banner
             state.activeAlert?.let { alert ->
                 Surface(
                     shape = RoundedCornerShape(10.dp),
@@ -483,10 +897,9 @@ fun YunaGamingFloatingOverlay(
                 }
             }
 
-            // Coach tip ticker
             if (state.enableGameCoachTips) {
                 Text(
-                    text = "🎯 ${state.latestCoachTip}",
+                    text = state.latestCoachTip,
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -494,7 +907,6 @@ fun YunaGamingFloatingOverlay(
                 )
             }
 
-            // Latest Chat Message Ticker
             state.chatFeed.lastOrNull()?.let { lastMsg ->
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

@@ -95,6 +95,14 @@
     <string name="floating_stop_button">Stop floating Yuna</string>
     <string name="floating_size_label">Overlay size</string>
     <string name="floating_opacity_label">Overlay opacity</string>
+    <string name="floating_ball_bubbles_title">Quick ball response bubbles</string>
+    <string name="floating_bubble_duration_label">Text duration</string>
+    <string name="floating_bubble_opacity_label">Bubble opacity</string>
+    <string name="floating_bubble_preview_text">Hi! I\'ll stay visible for %1$ds at %2$d%% opacity.</string>
+    <string name="floating_pinned_shortcuts_title">Pinned ball shortcuts</string>
+    <string name="floating_pinned_shortcuts_desc">Pin up to 3 quick tools or call shortcuts to the Quick Ball bar and hold menu.</string>
+    <string name="floating_screen_status_live">Screen awareness active</string>
+    <string name="floating_screen_status_idle">Screen awareness ready (tap Look)</string>
     <string name="floating_calm_mode_label">Calm mode</string>
     <string name="floating_calm_mode_desc">Keep Yuna tucked along screen edges so she doesn\'t cover what you\'re doing.</string>
     <string name="floating_chibi_mode_label">Chibi mode</string>
@@ -606,8 +614,8 @@
     <string name="plus_menu_open_cd">Open attachments and tools</string>
     <string name="plus_menu_close_cd">Close attachments and tools</string>
     <string name="plus_menu_title">Add or share with Yuna</string>
-    <string name="plus_action_front_cam">Front cam</string>
-    <string name="plus_action_front_cam_sub">See me live</string>
+    <string name="plus_action_front_cam">Camera</string>
+    <string name="plus_action_front_cam_sub">Front or back</string>
     <string name="plus_action_back_cam">Back cam</string>
     <string name="plus_action_back_cam_sub">Surroundings</string>
     <string name="plus_action_photo">Photo</string>

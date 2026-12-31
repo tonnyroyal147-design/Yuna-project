@@ -53,17 +53,19 @@ object OnlineTtsSynthesizer {
         text: String,
         voiceName: String,
         stylePrompt: String,
-        speed: Float = 1.0f
+        speed: Float = 1.0f,
+        languageCode: String = "en-US"
     ): Result<OnlineAudioResult> = withContext(Dispatchers.IO) {
         runCatching {
             val safeVoice = voiceName.trim().ifBlank { "Kore" }
+            val safeLang = languageCode.trim().ifBlank { "en-US" }
             val model = Firebase.ai.generativeModel(
                 modelName = GEMINI_TTS_MODEL,
                 generationConfig = generationConfig {
                     responseModalities = listOf(ResponseModality.AUDIO)
                     speechConfig = SpeechConfig(
                         voice = Voice(voiceName = safeVoice),
-                        languageCode = "en-US"
+                        languageCode = safeLang
                     )
                 }
             )
@@ -96,7 +98,8 @@ object OnlineTtsSynthesizer {
         voiceId: String,
         apiKey: String,
         stylePrompt: String,
-        speed: Float
+        speed: Float,
+        languageCode: String? = null
     ): Result<OnlineAudioResult> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanKey = apiKey.trim()
@@ -114,7 +117,7 @@ object OnlineTtsSynthesizer {
             }
 
             val styleParams = VoiceStyleHelper.toElevenLabsParams(stylePrompt, speed)
-            val payload = JSONObject()
+            val json = JSONObject()
                 .put("text", text)
                 .put("model_id", "eleven_multilingual_v2")
                 .put(
@@ -126,7 +129,11 @@ object OnlineTtsSynthesizer {
                         .put("use_speaker_boost", true)
                         .put("speed", styleParams.speed)
                 )
-                .toString()
+            val isoLang = languageCode?.trim()?.lowercase()?.substringBefore('-').orEmpty()
+            if (isoLang.length == 2) {
+                json.put("language_code", isoLang)
+            }
+            val payload = json.toString()
 
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"

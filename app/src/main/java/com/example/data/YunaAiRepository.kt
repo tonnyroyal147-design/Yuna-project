@@ -31,8 +31,8 @@ class YunaAiRepository {
 
     companion object {
         private const val TAG = "YunaAiRepo"
-        private const val PRIMARY_MODEL = "gemini-4-hydrogen"
-        private const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
+        private const val PRIMARY_MODEL = "gemini-3.5-flash-lite"
+        private const val FALLBACK_MODEL = "gemini-4-hydrogen"
         private const val FIRST_TIMEOUT_MS = 25_000L
         private const val SECOND_TIMEOUT_MS = 35_000L
         private val RETRY_STATUS_PATTERN = Regex("\\b(429|503|504)\\b")

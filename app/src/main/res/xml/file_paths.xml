@@ -4,4 +4,8 @@
     <cache-path
         name="updates"
         path="updates/" />
+    <!-- Least-privilege path: expose the user's local Call Journal document directory for viewing/sharing. -->
+    <files-path
+        name="call_journal"
+        path="call_journal/" />
 </paths>

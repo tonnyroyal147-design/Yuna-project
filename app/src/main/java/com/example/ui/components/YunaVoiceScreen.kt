@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -38,8 +39,10 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.OfflineBolt
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Stop
@@ -78,10 +81,12 @@ import com.example.model.VoiceProfile
 import com.example.model.VoiceSettingsState
 import com.example.model.VoiceSource
 import com.example.model.VoiceStyleHelper
+import com.example.ui.CallAndVoiceCloneActions
 import com.example.voice.SherpaOnnxTtsEngine
 
 private enum class VoiceTab {
     PHONE,
+    MY_VOICE,
     ONLINE,
     DOWNLOADED
 }
@@ -108,8 +113,10 @@ fun YunaVoiceScreen(
     onImportPiperFolder: () -> Unit,
     onImportPiperZip: () -> Unit,
     onDismissFallbackNotice: () -> Unit,
+    onRunOfflineVoiceTest: () -> Unit = {},
     privateModeEnabled: Boolean = false,
-    sherpaBundled: Boolean = remember { SherpaOnnxTtsEngine.isNativeLibraryBundled() }
+    sherpaBundled: Boolean = remember { SherpaOnnxTtsEngine.isNativeLibraryBundled() },
+    callAndCloneActions: CallAndVoiceCloneActions = CallAndVoiceCloneActions()
 ) {
     BackHandler(onBack = onClose)
 
@@ -285,6 +292,89 @@ fun YunaVoiceScreen(
                     }
                 }
 
+                // Offline Speech & Voice Self-Test Card
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("voice_offline_check_card")
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(14.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.OfflineBolt,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Offline Mic & Voice Check",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Verify speech input (On-Device / Vosk) and voice replies with no internet.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        voiceSettings.offlineReadinessMessage?.let { reportText ->
+                            val isReady = voiceSettings.offlineReadinessReady == true
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isReady) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                                } else {
+                                    MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("voice_offline_check_status")
+                            ) {
+                                Text(
+                                    text = reportText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isReady) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onTertiaryContainer
+                                    },
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = onRunOfflineVoiceTest,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("voice_run_offline_check_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Test Offline Mic & Voice")
+                        }
+                    }
+                }
+
                 // Speed, pitch, and style card
                 Surface(
                     shape = RoundedCornerShape(22.dp),
@@ -406,6 +496,14 @@ fun YunaVoiceScreen(
                     }
                 }
 
+                // Auto-switch target language card
+                AutoLanguageSwitcherCard(
+                    autoSwitchEnabled = voiceSettings.autoSwitchLanguage,
+                    preferredLanguageTag = voiceSettings.preferredLanguageTag,
+                    onToggleAutoSwitch = callAndCloneActions.onToggleVoiceAutoLanguage,
+                    onSelectPreferredLanguage = callAndCloneActions.onSelectVoicePreferredLanguage
+                )
+
                 // Category tabs
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -425,6 +523,19 @@ fun YunaVoiceScreen(
                         },
                         label = { Text(stringResource(R.string.voice_tab_phone)) },
                         modifier = Modifier.testTag("voice_tab_phone")
+                    )
+                    FilterChip(
+                        selected = selectedTab == VoiceTab.MY_VOICE,
+                        onClick = { selectedTab = VoiceTab.MY_VOICE },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.RecordVoiceOver,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        label = { Text("My Voice") },
+                        modifier = Modifier.testTag("voice_tab_my_voice")
                     )
                     FilterChip(
                         selected = selectedTab == VoiceTab.ONLINE,
@@ -464,6 +575,20 @@ fun YunaVoiceScreen(
                         onPreviewVoice = onPreviewVoice,
                         onStopPreview = onStopPreview,
                         onDeleteVoice = onDeleteVoice
+                    )
+
+                    VoiceTab.MY_VOICE -> MyVoiceCloneTab(
+                        voiceSettings = voiceSettings,
+                        privateModeEnabled = privateModeEnabled,
+                        onStartRecordSample = callAndCloneActions.onStartRecordVoiceSample,
+                        onStopRecordSample = callAndCloneActions.onStopRecordVoiceSample,
+                        onImportVoiceSample = callAndCloneActions.onImportVoiceSample,
+                        onCloneVoiceOnline = callAndCloneActions.onCloneVoiceOnline,
+                        onPlayVoiceSample = callAndCloneActions.onPlayVoiceSample,
+                        onDeleteUserVoice = callAndCloneActions.onDeleteUserVoice,
+                        onSelectVoice = onSelectVoice,
+                        onPreviewVoice = onPreviewVoice,
+                        onOpenCallAssistant = callAndCloneActions.onOpenCallAssistant
                     )
 
                     VoiceTab.ONLINE -> OnlineVoicesTab(

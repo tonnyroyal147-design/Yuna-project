@@ -1308,6 +1308,21 @@ private fun OnDeviceProviderCard(
                 }
             }
 
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("ai_ondevice_offline_tasks_badge")
+            ) {
+                Text(
+                    text = "Offline device tasks enabled: timers, alarms, flashlight, reminders, app launch, battery & call journal.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                )
+            }
+
             Text(
                 text = stringResource(R.string.ai_ondevice_idle_note),
                 style = MaterialTheme.typography.labelSmall,

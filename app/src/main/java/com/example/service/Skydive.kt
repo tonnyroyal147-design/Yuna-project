@@ -42,7 +42,7 @@ object Skydive {
     }
 
     private val openThen = Regex(
-        "^(?:(?:hey )?yuna[, ]+)?(?:please )?(?:(?:can|could) you )?(?:open|launch) (.{2,30}?) (?:and then|and|then) (.{3,})$",
+        "^(?:(?:hey )?yuna[, ]+)?(?:please )?(?:(?:can|could) you )?(?:open|launch)\\s+([A-Za-z0-9._ &'\\-]{2,30}?)(?:,|\\s)+(?:and then|and|then|go to|to)\\s+(.{3,})$",
         RegexOption.IGNORE_CASE
     )
     private val direct = Regex(
@@ -77,7 +77,7 @@ object Skydive {
 
         val appContext = context.applicationContext
         if (opening != null) {
-            val name = opening.groupValues[1].lowercase()
+            val name = opening.groupValues[1].trim().trim(',', '.', '!', '?', ' ').lowercase()
             val app = AppOpener.find(appContext, name) ?: return "I couldn't find an app called $name."
             val (label, packageName) = app
             HandsModeSafetyPolicy.getHardBlockReason(packageName, label)?.let { return it }
