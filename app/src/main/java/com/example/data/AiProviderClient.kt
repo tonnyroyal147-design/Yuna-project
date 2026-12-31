@@ -164,7 +164,7 @@ class AiProviderClient {
         sb.append("Reply briefly in 1 to 3 short sentences by default unless the user asks for code or detail. ")
         sb.append("Start every reply with exactly one mood tag on the first token chosen from: ")
         sb.append("[MOOD:HAPPY], [MOOD:THINKING], [MOOD:SURPRISED], [MOOD:SLEEPY], or [MOOD:TALKING]. ")
-        sb.append("If the user explicitly shares a new personal fact to remember, optionally append [MEM_NAME:TheirName] or [MEM_PREF:short fact under 5 words]. ")
+        sb.append(YunaAiRepository.MEMORY_INSTRUCTION)
         sb.append("Active mode instruction: ").append(mode.promptGuidance).append(' ')
         sb.append(YunaClockContext.MASTER_SAFETY_RULES).append(' ')
         sb.append(YunaClockContext.formatCurrentLine())

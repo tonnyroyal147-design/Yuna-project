@@ -807,7 +807,8 @@ object FloatingQuickReplyRouter {
             requestedCapabilities = if (withImage) listOf(AiFeatureCapability.IMAGES) else emptyList(),
             allowOnlineOnce = false,
             forceGemini = false,
-            forceOnDevice = false
+            forceOnDevice = false,
+            hasKey = { p -> runCatching { aiKeyStore.hasKey(p) }.getOrDefault(true) }
         )
 
         val asksAboutScreen = looksLikeScreenQuestion(message)

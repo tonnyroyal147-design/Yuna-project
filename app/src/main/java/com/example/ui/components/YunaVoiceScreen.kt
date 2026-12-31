@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import com.example.model.YunaExpression
+import com.example.wake.WakeWordRuntimeStatus
+import androidx.compose.material3.Switch
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
@@ -84,6 +87,36 @@ import com.example.model.VoiceStyleHelper
 import com.example.ui.CallAndVoiceCloneActions
 import com.example.voice.SherpaOnnxTtsEngine
 
+/** Voice controls that used to sit in Settings; they now live only on this screen. */
+data class VoiceHomeControls(
+    val voiceRepliesEnabled: Boolean,
+    val onToggleVoiceReplies: (Boolean) -> Unit,
+    val wakeWordEnabled: Boolean,
+    val wakeWordSensitivity: Float,
+    val wakeWordPauseLowBattery: Boolean,
+    val wakeWordStatus: WakeWordRuntimeStatus,
+    val voskModelInstalled: Boolean,
+    val onToggleWakeWord: (Boolean) -> Unit,
+    val onWakeWordSensitivityChange: (Float) -> Unit,
+    val onToggleWakeWordLowBattery: (Boolean) -> Unit,
+    val onImportVoskModel: () -> Unit,
+    val onOpenAppSettings: () -> Unit,
+    val voiceCutenessOffset: Float,
+    val onCutenessChange: (Float) -> Unit,
+    val onPreviewMood: (YunaExpression) -> Unit
+)
+
+@Composable
+private fun VoiceGroupHeader(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 6.dp, top = 6.dp)
+    )
+}
+
 private enum class VoiceTab {
     PHONE,
     MY_VOICE,
@@ -116,7 +149,8 @@ fun YunaVoiceScreen(
     onRunOfflineVoiceTest: () -> Unit = {},
     privateModeEnabled: Boolean = false,
     sherpaBundled: Boolean = remember { SherpaOnnxTtsEngine.isNativeLibraryBundled() },
-    callAndCloneActions: CallAndVoiceCloneActions = CallAndVoiceCloneActions()
+    callAndCloneActions: CallAndVoiceCloneActions = CallAndVoiceCloneActions(),
+    home: VoiceHomeControls? = null
 ) {
     BackHandler(onBack = onClose)
 
@@ -292,6 +326,22 @@ fun YunaVoiceScreen(
                     }
                 }
 
+                VoiceGroupHeader("Listening: how she hears you")
+                home?.let { h ->
+                    YunaWakeWordSection(
+                        enabled = h.wakeWordEnabled,
+                        sensitivity = h.wakeWordSensitivity,
+                        pauseOnLowBattery = h.wakeWordPauseLowBattery,
+                        runtimeStatus = h.wakeWordStatus,
+                        voskInstalled = h.voskModelInstalled,
+                        onToggleEnabled = h.onToggleWakeWord,
+                        onSensitivityChange = h.onWakeWordSensitivityChange,
+                        onTogglePauseLowBattery = h.onToggleWakeWordLowBattery,
+                        onImportVoskModel = h.onImportVoskModel,
+                        onOpenAppSettings = h.onOpenAppSettings
+                    )
+                }
+
                 // Offline Speech & Voice Self-Test Card
                 Surface(
                     shape = RoundedCornerShape(20.dp),
@@ -372,6 +422,26 @@ fun YunaVoiceScreen(
                             Spacer(Modifier.width(6.dp))
                             Text("Test Offline Mic & Voice")
                         }
+                    }
+                }
+
+                VoiceGroupHeader("Speaking: how she sounds")
+                home?.let { h ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_voice_replies),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = h.voiceRepliesEnabled,
+                            onCheckedChange = h.onToggleVoiceReplies,
+                            modifier = Modifier.testTag("toggle_voice_replies")
+                        )
                     }
                 }
 
@@ -496,6 +566,14 @@ fun YunaVoiceScreen(
                     }
                 }
 
+                home?.let { h ->
+                    CuteVoiceSection(
+                        voiceCutenessOffset = h.voiceCutenessOffset,
+                        onCutenessChange = h.onCutenessChange,
+                        onPreviewVoice = h.onPreviewMood
+                    )
+                }
+
                 // Auto-switch target language card
                 AutoLanguageSwitcherCard(
                     autoSwitchEnabled = voiceSettings.autoSwitchLanguage,
@@ -504,6 +582,7 @@ fun YunaVoiceScreen(
                     onSelectPreferredLanguage = callAndCloneActions.onSelectVoicePreferredLanguage
                 )
 
+                VoiceGroupHeader("Choose or import a voice")
                 // Category tabs
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

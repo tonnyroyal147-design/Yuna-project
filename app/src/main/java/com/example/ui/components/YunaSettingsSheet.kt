@@ -147,6 +147,7 @@ fun YunaSettingsSheet(
     onOpenAccessibilitySettings: () -> Unit = {},
     onClearChat: () -> Unit,
     onForgetMe: () -> Unit,
+    onOpenMemory: () -> Unit = {},
     onOpenHandsMode: () -> Unit = {},
     onToggleUse2dYuna: (Boolean) -> Unit = {},
     updateActions: YunaUpdateActions = YunaUpdateActions()
@@ -459,26 +460,6 @@ fun YunaSettingsSheet(
                 }
             }
 
-            // GROUP 2: Voice & Wake Word
-            SettingsGroupHeader("Voice & Dictation")
-            YunaWakeWordSection(
-                enabled = state.wakeWordEnabled,
-                sensitivity = state.wakeWordSensitivity,
-                pauseOnLowBattery = state.wakeWordPauseLowBattery,
-                runtimeStatus = state.wakeWordStatus,
-                voskInstalled = state.voskModelInstalled,
-                onToggleEnabled = onToggleWakeWord,
-                onSensitivityChange = onWakeWordSensitivityChange,
-                onTogglePauseLowBattery = onToggleWakeWordLowBattery,
-                onImportVoskModel = onImportVoskModel,
-                onOpenAppSettings = onOpenAppSettings
-            )
-            CuteVoiceSection(
-                voiceCutenessOffset = state.voiceCutenessOffset,
-                onCutenessChange = onVoiceCutenessChange,
-                onPreviewVoice = onPreviewVoice
-            )
-
             // GROUP 3: Floating Ball & Appearance
             SettingsGroupHeader("Appearance & Floating")
             FloatingCompanionSection(
@@ -585,14 +566,6 @@ fun YunaSettingsSheet(
                         tag = "toggle_floating_pillow"
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    SettingsToggleRow(
-                        icon = Icons.Rounded.RecordVoiceOver,
-                        label = stringResource(R.string.settings_voice_replies),
-                        checked = state.voiceRepliesEnabled,
-                        onCheckedChange = onToggleVoiceReplies,
-                        tag = "toggle_voice_replies"
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
@@ -659,38 +632,17 @@ fun YunaSettingsSheet(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    OutlinedTextField(
-                        value = nameInput,
-                        onValueChange = { nameInput = it },
-                        label = { Text(stringResource(R.string.settings_name_label)) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(18.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("memory_name_input")
-                    )
-                    OutlinedTextField(
-                        value = prefsInput,
-                        onValueChange = { prefsInput = it },
-                        label = { Text(stringResource(R.string.settings_prefs_label)) },
-                        placeholder = { Text(stringResource(R.string.settings_prefs_hint)) },
-                        minLines = 2,
-                        maxLines = 4,
-                        shape = RoundedCornerShape(18.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("memory_prefs_input")
-                    )
-                    Button(
-                        onClick = { onSaveMemory(nameInput, prefsInput) },
+                    FilledTonalButton(
+                        onClick = {
+                            onDismiss()
+                            onOpenMemory()
+                        },
                         shape = RoundedCornerShape(20.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("save_memory_button")
+                            .testTag("open_memory_from_settings_button")
                     ) {
-                        Icon(Icons.Rounded.Favorite, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.settings_save_memory))
+                        Text("See what Yuna remembers (${state.memoryRecords.size})")
                     }
                 }
             }
@@ -1070,7 +1022,7 @@ private fun RoomPickerSection(
 }
 
 @Composable
-private fun CuteVoiceSection(
+internal fun CuteVoiceSection(
     voiceCutenessOffset: Float,
     onCutenessChange: (Float) -> Unit,
     onPreviewVoice: (YunaExpression) -> Unit
@@ -1576,31 +1528,6 @@ private fun FloatingCompanionSection(
                     checked = calmModeEnabled,
                     onCheckedChange = onCalmModeChange,
                     modifier = Modifier.testTag("floating_calm_mode_switch")
-                )
-            }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.floating_chibi_mode_label),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = stringResource(R.string.floating_chibi_mode_desc),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Switch(
-                    checked = chibiModeEnabled,
-                    onCheckedChange = onChibiModeChange,
-                    modifier = Modifier.testTag("floating_chibi_mode_switch")
                 )
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

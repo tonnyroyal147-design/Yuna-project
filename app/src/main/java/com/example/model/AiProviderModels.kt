@@ -222,7 +222,8 @@ object AiBrainRouter {
         requestedCapabilities: List<AiFeatureCapability>,
         allowOnlineOnce: Boolean,
         forceGemini: Boolean,
-        forceOnDevice: Boolean
+        forceOnDevice: Boolean,
+        hasKey: (AiProvider) -> Boolean = { true }
     ): BrainRouteDecision {
         val hasOnDeviceModel = aiModels.onDevice.hasModel
 
@@ -254,13 +255,22 @@ object AiBrainRouter {
             return BrainRouteDecision.ExecuteOnDevice(markStartedOffline = true)
         }
 
-        val chosenProvider = when {
+        val requested = when {
             forceGemini -> AiProvider.GEMINI
             taskSlot == AiTaskSlot.HARD_TASKS -> aiModels.hardProvider
             else -> aiModels.quickProvider
         }
+        // A provider picked without saving its key would only give an error, so use Gemini
+        val missingKey = !requested.isOnDevice && requested != AiProvider.GEMINI &&
+            requested != AiProvider.CUSTOM && !hasKey(requested) &&
+            (requestedCapabilities.isEmpty() || AiProviderCapabilities.unsupportedFor(
+                provider = requested,
+                modelId = aiModels.effectiveModel(taskSlot),
+                requested = requestedCapabilities
+            ).isEmpty())
+        val chosenProvider = if (missingKey) AiProvider.GEMINI else requested
         val chosenModel = when {
-            forceGemini -> aiModels.configFor(AiProvider.GEMINI).modelName
+            forceGemini || missingKey -> aiModels.configFor(AiProvider.GEMINI).modelName
                 .ifBlank { AiProvider.GEMINI.defaultQuickModel }
             else -> aiModels.effectiveModel(taskSlot)
         }

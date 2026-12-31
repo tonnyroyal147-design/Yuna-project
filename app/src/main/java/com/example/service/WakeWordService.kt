@@ -471,7 +471,8 @@ class WakeWordService : Service() {
             requestedCapabilities = listOf(AiFeatureCapability.VOICE),
             allowOnlineOnce = false,
             forceGemini = false,
-            forceOnDevice = false
+            forceOnDevice = false,
+            hasKey = { p -> runCatching { aiKeyStore.hasKey(p) }.getOrDefault(true) }
         )
 
         return when (decision) {

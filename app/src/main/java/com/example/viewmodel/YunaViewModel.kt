@@ -1123,7 +1123,8 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
             requestedCapabilities = requestedCaps,
             allowOnlineOnce = allowOnlineOnce,
             forceGemini = forceGemini,
-            forceOnDevice = forceOnDevice
+            forceOnDevice = forceOnDevice,
+            hasKey = { p -> runCatching { aiKeyStore.hasKey(p) }.getOrDefault(true) }
         )
 
         val activeProvider: AiProvider
@@ -1493,10 +1494,10 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                         expression = detectedExpr,
                         activeReaction = detectedReaction,
                         speechBubble = shortenBubble(reply),
-                        pendingMemories = (it.pendingMemories + freshSuggestions).take(6),
                         vrmState = it.vrmState.copy(pendingCommand = nextVrmCmd)
                     )
                 }
+                if (!isLocked) rememberByHerself(freshSuggestions)
                 syncFloatingReactionState(detectedReaction)
                 scheduleSpeechBubbleHide()
                 scheduleInactivitySleep()
@@ -2007,7 +2008,7 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        val activeProvider = if (forceGemini) AiProvider.GEMINI else stateBefore.aiModels.hardProvider
+        val activeProvider = if (forceGemini) AiProvider.GEMINI else withKeyOrGemini(stateBefore.aiModels.hardProvider)
         val activeModel = if (forceGemini) {
             stateBefore.aiModels.configFor(AiProvider.GEMINI).modelName.ifBlank { AiProvider.GEMINI.defaultQuickModel }
         } else {
@@ -2306,6 +2307,76 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         if (expression != YunaExpression.SLEEPY) {
             scheduleExpressionReset(2800L)
         }
+    }
+
+    /** Saves the short notes Yuna wrote herself. They can be edited or deleted in Memory. */
+    private fun rememberByHerself(notes: List<MemorySuggestion>) {
+        if (notes.isEmpty()) return
+        var memory = _uiState.value.memory
+        var records = _uiState.value.memoryRecords
+        var saved = 0
+        notes.forEach { note ->
+            val raw = note.value.trim()
+            val category: String
+            val text: String
+            when {
+                note.kind == MemoryKind.NAME -> {
+                    category = "Name"
+                    text = raw
+                }
+                raw.startsWith("topic:", ignoreCase = true) -> {
+                    category = "Topic"
+                    text = raw.substringAfter(':').trim()
+                }
+                raw.startsWith("area:", ignoreCase = true) -> {
+                    category = "Area"
+                    text = raw.substringAfter(':').trim()
+                }
+                else -> {
+                    category = "Preference"
+                    text = raw
+                }
+            }
+            // Skip empty notes, anything that looks like a secret, and repeats.
+            if (text.isBlank() || ActionLogSanitizer.sanitize(text).contains("[redacted]")) return@forEach
+            if (records.any { it.text.equals(text, ignoreCase = true) }) return@forEach
+            memory = if (note.kind == MemoryKind.NAME) {
+                memory.copy(userName = text)
+            } else {
+                val joined = listOf(memory.preferences.trimEnd(',', ' '), text)
+                    .filter { it.isNotBlank() }
+                    .joinToString(", ")
+                memory.copy(preferences = joined.takeLast(1500))
+            }
+            val record = MemoryRecord(text = text, source = "Written by Yuna", category = category)
+            records = (listOf(record) + records).take(120)
+            saved++
+            logAction(ActionLogCategory.MEMORY, "Yuna remembered", text)
+        }
+        if (saved == 0) return
+        _uiState.update { it.copy(memory = memory, memoryRecords = records) }
+        viewModelScope.launch {
+            prefsRepo.saveMemory(memory)
+            prefsRepo.saveMemoryRecords(records)
+        }
+        autoSyncFolderIfLinked()
+        showSnack("Yuna added that to Memory.")
+    }
+
+    /** Removes a deleted or edited note from the text that is sent with every chat. */
+    private fun forgetFromProfile(oldText: String, newText: String = "") {
+        val memory = _uiState.value.memory
+        val preferences = memory.preferences
+            .replace(oldText, newText, ignoreCase = true)
+            .replace(Regex("(,\\s*){2,}"), ", ")
+            .trim()
+            .trim(',')
+            .trim()
+        val name = if (memory.userName.equals(oldText, ignoreCase = true)) newText else memory.userName
+        val cleaned = memory.copy(userName = name, preferences = preferences)
+        if (cleaned == memory) return
+        _uiState.update { it.copy(memory = cleaned) }
+        viewModelScope.launch { prefsRepo.saveMemory(cleaned) }
     }
 
     fun approveMemorySuggestion(suggestionId: String) {
@@ -4826,6 +4897,10 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         updateAiModelsAndPersist { it.copy(quickProvider = provider) }
     }
 
+    /** A provider with no saved key can only fail, so Gemini answers instead. */
+    private fun withKeyOrGemini(provider: AiProvider): AiProvider =
+        if (provider.isOnDevice || provider == AiProvider.CUSTOM || hasSavedKeySafe(provider)) provider else AiProvider.GEMINI
+
     fun selectHardProvider(provider: AiProvider) {
         updateAiModelsAndPersist { it.copy(hardProvider = provider) }
     }
@@ -5542,7 +5617,8 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
             requestedCapabilities = emptyList(),
             allowOnlineOnce = allowOnlineOnce,
             forceGemini = false,
-            forceOnDevice = forceOnDevice
+            forceOnDevice = forceOnDevice,
+            hasKey = { p -> runCatching { aiKeyStore.hasKey(p) }.getOrDefault(true) }
         )
         val activeProvider: AiProvider
         when (decision) {
@@ -6189,7 +6265,25 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setMemoryScreenVisible(visible: Boolean) {
         recordUserActivity(wakeIfSleeping = false)
+        if (visible) showOlderProfileAsNotes()
         _uiState.update { it.copy(showMemoryScreen = visible) }
+    }
+
+    /** Name and preferences saved by older versions appear as notes, so they can be edited here. */
+    private fun showOlderProfileAsNotes() {
+        val state = _uiState.value
+        if (state.memoryRecords.isNotEmpty()) return
+        val notes = buildList {
+            if (state.memory.userName.isNotBlank()) {
+                add(MemoryRecord(text = state.memory.userName, category = "Name"))
+            }
+            if (state.memory.preferences.isNotBlank()) {
+                add(MemoryRecord(text = state.memory.preferences, category = "Preference"))
+            }
+        }
+        if (notes.isEmpty()) return
+        _uiState.update { it.copy(memoryRecords = notes) }
+        viewModelScope.launch { prefsRepo.saveMemoryRecords(notes) }
     }
 
     fun addMemoryRecord(text: String, category: String) {
@@ -6202,8 +6296,21 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
             createdAtMs = System.currentTimeMillis()
         )
         val updated = (listOf(record) + _uiState.value.memoryRecords).take(120)
-        _uiState.update { it.copy(memoryRecords = updated) }
-        viewModelScope.launch { prefsRepo.saveMemoryRecords(updated) }
+        // Also put it in the profile text, which is what Yuna reads in every chat.
+        val memory = _uiState.value.memory
+        val nextMemory = if (record.category.equals("Name", ignoreCase = true)) {
+            memory.copy(userName = clean)
+        } else {
+            val joined = listOf(memory.preferences.trimEnd(',', ' '), clean)
+                .filter { it.isNotBlank() }
+                .joinToString(", ")
+            memory.copy(preferences = joined.takeLast(1500))
+        }
+        _uiState.update { it.copy(memoryRecords = updated, memory = nextMemory) }
+        viewModelScope.launch {
+            prefsRepo.saveMemory(nextMemory)
+            prefsRepo.saveMemoryRecords(updated)
+        }
         logAction(ActionLogCategory.MEMORY, "Added memory", clean)
         showSnack("Saved memory.")
     }
@@ -6211,6 +6318,8 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
     fun editMemoryRecord(id: String, newText: String, newCategory: String) {
         val clean = newText.trim().take(240)
         if (clean.isBlank()) return
+        val before = _uiState.value.memoryRecords.firstOrNull { it.id == id }
+        if (before != null) forgetFromProfile(before.text, clean)
         val updated = _uiState.value.memoryRecords.map { rec ->
             if (rec.id == id) rec.copy(text = clean, category = newCategory.trim().ifBlank { rec.category }) else rec
         }
@@ -6226,6 +6335,7 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(memoryRecords = updated) }
         viewModelScope.launch { prefsRepo.saveMemoryRecords(updated) }
         if (target != null) {
+            forgetFromProfile(target.text)
             logAction(ActionLogCategory.MEMORY, "Deleted memory", target.text)
         }
         showSnack("Memory deleted.")
@@ -7450,7 +7560,7 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        val activeProvider = stateBefore.aiModels.quickProvider
+        val activeProvider = withKeyOrGemini(stateBefore.aiModels.quickProvider)
         val activeModel = stateBefore.aiModels.effectiveModel(AiTaskSlot.QUICK_CHAT)
         val useBuiltInGemini = !activeProvider.isOnDevice &&
             (activeProvider == AiProvider.GEMINI && !hasSavedKeySafe(AiProvider.GEMINI))

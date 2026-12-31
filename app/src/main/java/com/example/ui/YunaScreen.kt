@@ -97,6 +97,7 @@ import com.example.ui.components.YunaUpdateActions
 import com.example.ui.components.YunaUpdateDialog
 import com.example.ui.components.YunaCallAssistantScreen
 import com.example.ui.components.YunaLiveAvatarStageSheet
+import com.example.ui.components.VoiceHomeControls
 import com.example.ui.components.YunaVoiceScreen
 import com.example.ui.components.YunaAvatar
 import com.example.ui.components.YunaChatPanel
@@ -659,6 +660,7 @@ fun YunaScreen(
             onClearChat = chat.onClearChat,
             onForgetMe = settings.onForgetMe,
             onOpenHandsMode = settings.onOpenHandsMode,
+            onOpenMemory = library.onOpenMemory,
             onToggleUse2dYuna = settings.onToggleUse2dYuna,
             updateActions = settings.updateActions
         )
@@ -708,7 +710,24 @@ fun YunaScreen(
             onDismissFallbackNotice = ai.onDismissVoiceFallbackNotice,
             onRunOfflineVoiceTest = ai.onRunOfflineVoiceTest,
             privateModeEnabled = state.aiModels.privateModeEnabled,
-            callAndCloneActions = ai.callAndCloneActions
+            callAndCloneActions = ai.callAndCloneActions,
+            home = VoiceHomeControls(
+                voiceRepliesEnabled = state.voiceRepliesEnabled,
+                onToggleVoiceReplies = settings.onToggleVoiceReplies,
+                wakeWordEnabled = state.wakeWordEnabled,
+                wakeWordSensitivity = state.wakeWordSensitivity,
+                wakeWordPauseLowBattery = state.wakeWordPauseLowBattery,
+                wakeWordStatus = state.wakeWordStatus,
+                voskModelInstalled = state.voskModelInstalled,
+                onToggleWakeWord = ai.onToggleWakeWord,
+                onWakeWordSensitivityChange = ai.onWakeWordSensitivityChange,
+                onToggleWakeWordLowBattery = ai.onToggleWakeWordLowBattery,
+                onImportVoskModel = ai.onImportVoskModel,
+                onOpenAppSettings = settings.onOpenAppSettings,
+                voiceCutenessOffset = state.voiceCutenessOffset,
+                onCutenessChange = settings.onVoiceCutenessChange,
+                onPreviewMood = settings.onPreviewVoice
+            )
         )
     }
 

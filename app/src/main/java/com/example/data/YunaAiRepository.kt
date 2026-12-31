@@ -30,6 +30,12 @@ import kotlinx.coroutines.withTimeout
 class YunaAiRepository {
 
     companion object {
+        internal const val MEMORY_INSTRUCTION =
+            "You keep your own short memory. Whenever the user tells you something lasting about themselves, " +
+                "such as their name, likes, goals, projects, people or routines, add one tag at the very end: " +
+                "[MEM_NAME:TheirName] or [MEM_PREF:short note]. Start the note with 'topic:' for interests or " +
+                "'area:' for ongoing projects. Keep notes under 10 words and never invent them. Never note passwords, " +
+                "PINs, keys, money or bank details, ID numbers, health or other sensitive matters. "
         private const val TAG = "YunaAiRepo"
         private const val PRIMARY_MODEL = "gemini-3.5-flash-lite"
         private const val FALLBACK_MODEL = "gemini-4-hydrogen"
@@ -54,8 +60,7 @@ class YunaAiRepository {
         builder.append("When unsure or unable to complete something, state that plainly. ")
         builder.append("Start every reply with exactly one mood tag on the first token chosen from: ")
         builder.append("[MOOD:HAPPY], [MOOD:THINKING], [MOOD:SURPRISED], [MOOD:SLEEPY], or [MOOD:TALKING]. ")
-        builder.append("If the user explicitly shares a new personal fact to remember (their name, nickname, favorite game, hobby, or study goal), ")
-        builder.append("optionally append [MEM_NAME:TheirName] or [MEM_PREF:short fact under 5 words] at the very end. Do not invent facts. ")
+        builder.append(MEMORY_INSTRUCTION)
         builder.append("Active mode instruction: ").append(mode.promptGuidance).append(' ')
         builder.append(YunaClockContext.MASTER_SAFETY_RULES).append(' ')
         builder.append(YunaClockContext.formatCurrentLine())
@@ -101,7 +106,7 @@ class YunaAiRepository {
                 if (v.isNotBlank()) add(MemorySuggestion(kind = MemoryKind.NAME, value = v))
             }
             MEM_PREF_REGEX.findAll(raw).forEach { m ->
-                val v = m.groupValues[1].trim().take(60)
+                val v = m.groupValues[1].trim().take(90)
                 if (v.isNotBlank()) add(MemorySuggestion(kind = MemoryKind.PREFERENCE, value = v))
             }
         }

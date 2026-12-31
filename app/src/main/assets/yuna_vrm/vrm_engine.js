@@ -212,6 +212,8 @@ function sideSign(vrm) {
 }
 
 const CALM_POSE = {
+  leftHand: [0, 0, 0],
+  rightHand: [0, 0, 0],
   leftShoulder: [0, 0, -0.04],
   rightShoulder: [0, 0, 0.04],
   // Slightly wider arm angle and gentle forward elbow bend so hands stay clearly outside coat sleeves
@@ -264,12 +266,11 @@ function applyGesture(vrm, delta) {
       pose[name] = pose[name].map((v, i) => THREE.MathUtils.lerp(v, target[i], w));
     };
     if (gesture === 'wave') {
-      // Raise right upper arm outward & slightly forward, bend forearm upright and wave hand side-to-side
-      const sway = Math.sin(t * 8.5) * 0.28;
-      mix('rightShoulder', [0, 0, 0.14]);
-      mix('rightUpperArm', [0.18, 0.12, -0.32]);
-      mix('rightLowerArm', [0.22, -0.15, -1.25 + sway]);
-      mix('head', [0.02, -0.06, -0.10]);
+      // Elbow stays low, forearm up, palm to the front, hand swinging side to side
+      mix('rightUpperArm', [0, 0, 0.9]);
+      mix('rightLowerArm', [0, 0, -2.3 + Math.sin(t * 8) * 0.3]);
+      mix('rightHand', [-1.57, 0, Math.sin(t * 8 - 0.5) * 0.2]);
+      mix('head', [0, 0, -0.08]);
     } else if (gesture === 'happy') {
       mix('leftUpperArm', [0.12, 0, -0.62 - Math.sin(t * 10) * 0.12]);
       mix('rightUpperArm', [0.12, 0, 0.62 + Math.sin(t * 10) * 0.12]);
@@ -289,7 +290,7 @@ function applyGesture(vrm, delta) {
       mix('head', [0, 0, beat * 0.14]);
       lift = Math.abs(Math.sin(t * 6)) * 0.035 * w;
     } else if (gesture === 'jump') {
-      lift = Math.sin(Math.PI * Math.min(t / total, 1)) * 0.22;
+      lift = Math.sin(Math.PI * Math.min(t / total, 1)) * 0.13;
       mix('leftUpperArm', [0.1, 0, -0.58]);
       mix('rightUpperArm', [0.1, 0, 0.58]);
     }
@@ -872,7 +873,10 @@ function handlePointerEnd(e) {
         lastTapAtMs = 0;
       } else {
         lastTapAtMs = now;
-        window.YunaStage.playMotion('wave');
+        // Head: she is pleased. Body: she waves. Legs: she jumps.
+        const height = (e.target?.clientHeight || window.innerHeight) || 1;
+        const y = (e.offsetY ?? height / 2) / height;
+        window.YunaStage.playMotion(y < 0.33 ? 'happy' : y < 0.66 ? 'wave' : 'jump');
       }
     }
     lastDragX = null;
