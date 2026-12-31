@@ -56,6 +56,17 @@ object AppOpener {
         }.getOrNull()
     }
 
+    /** Launches the exact installed package validated by [find]. */
+    fun openPackage(context: Context, packageName: String): Boolean {
+        val launcher: Context = YunaLedgeAccessibilityService.instance ?: context
+        return runCatching {
+            val intent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            launcher.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
     fun open(context: Context, name: String): String {
         // The accessibility helper is allowed to open apps while Yuna is in the background.
         val launcher: Context = YunaLedgeAccessibilityService.instance ?: context

@@ -336,7 +336,7 @@ class OnDeviceLiteRtRepository(private val context: Context) {
             }
 
             val builder = StringBuilder()
-            activeConv.sendMessageAsync(prompt).collect { chunk ->
+            activeConv.sendMessageStream(prompt).collect { chunk ->
                 val text = extractChunkText(chunk)
                 if (text.isNotEmpty()) {
                     builder.append(text)

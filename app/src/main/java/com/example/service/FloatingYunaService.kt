@@ -1104,6 +1104,7 @@ class FloatingYunaService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
+            @Suppress("DEPRECATION")
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
                 WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
         }
@@ -1123,7 +1124,7 @@ class FloatingYunaService : Service() {
         bar.input.requestFocus()
         handler.postDelayed({
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-            imm?.showSoftInput(bar.input, InputMethodManager.SHOW_IMPLICIT)
+            imm?.showSoftInput(bar.input, 0)
         }, 90L)
     }
 

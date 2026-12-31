@@ -190,9 +190,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private val voskModelLauncher = registerForActivityResult(
-        ActivityResultContracts.OpenDocumentTree()
-    ) { treeUri ->
-        if (treeUri != null) viewModel.importVoskModelFolder(treeUri)
+        ActivityResultContracts.OpenDocument()
+    ) { zipUri ->
+        if (zipUri != null) viewModel.importVoskModelFolder(zipUri)
     }
 
     private val liteRtModelLauncher = registerForActivityResult(
@@ -519,7 +519,11 @@ class MainActivity : ComponentActivity() {
             onToggleWakeWord = ::handleToggleWakeWord,
             onWakeWordSensitivityChange = viewModel::setWakeWordSensitivity,
             onToggleWakeWordLowBattery = viewModel::setWakeWordPauseLowBattery,
-            onImportVoskModel = { voskModelLauncher.launch(null) }
+            onImportVoskModel = {
+                voskModelLauncher.launch(
+                    arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")
+                )
+            }
         ),
         library = YunaLibraryActions(
             onOpenMemory = { viewModel.setMemoryScreenVisible(true) },

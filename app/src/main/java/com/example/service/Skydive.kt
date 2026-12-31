@@ -1,6 +1,7 @@
 package com.example.service
 
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import com.example.model.HandsModeSafetyPolicy
@@ -12,11 +13,33 @@ import com.example.wake.AppOpener
  */
 object Skydive {
 
+    private val handler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var pendingStart: Runnable? = null
+
     /** Set by the app's view model, which owns the Hands mode controller. */
     @Volatile
     var starter: ((String, Set<String>) -> Unit)? = null
+        set(value) {
+            field = value
+            if (value == null) cancelPending()
+        }
 
-    private val handler = Handler(Looper.getMainLooper())
+    fun cancelPending() {
+        pendingStart?.let { handler.removeCallbacks(it) }
+        pendingStart = null
+    }
+
+    private fun scheduleStart(delayMs: Long, action: () -> Unit) {
+        cancelPending()
+        val runnable = Runnable {
+            pendingStart = null
+            action()
+        }
+        pendingStart = runnable
+        handler.postDelayed(runnable, delayMs)
+    }
 
     private val openThen = Regex(
         "^(?:(?:hey )?yuna[, ]+)?(?:please )?(?:(?:can|could) you )?(?:open|launch) (.{2,30}?) (?:and then|and|then) (.{3,})$",
@@ -31,8 +54,12 @@ object Skydive {
     fun handle(context: Context, rawText: String, isLocked: Boolean): String? {
         val text = rawText.trim().trimEnd('.', '!', '?')
 
-        if (HandsModeStateHolder.state.value.isActiveTask && HandsModeSafetyPolicy.isStopCommand(text)) {
-            HandsModeStateHolder.requestStop()
+        val isStop = HandsModeSafetyPolicy.isStopCommand(text)
+        if (isStop && (HandsModeStateHolder.state.value.isActiveTask || pendingStart != null)) {
+            cancelPending()
+            if (HandsModeStateHolder.state.value.isActiveTask) {
+                HandsModeStateHolder.requestStop()
+            }
             return "Stopped."
         }
 
@@ -43,26 +70,45 @@ object Skydive {
         if (!HandsModeStateHolder.state.value.enabled) {
             return "Turn on Hands mode once in my menu, then just ask me again."
         }
-        val service = YunaHandsAccessibilityService.instance
-            ?: return "Turn on Yuna Hands in your phone's Accessibility settings, then ask me again."
-        val start = starter ?: return "Open my app once, then ask me again."
+        if (YunaHandsAccessibilityService.instance == null) {
+            return "Turn on Yuna Hands in your phone's Accessibility settings, then ask me again."
+        }
+        if (starter == null) return "Open my app once, then ask me again."
 
+        val appContext = context.applicationContext
         if (opening != null) {
             val name = opening.groupValues[1].lowercase()
-            val app = AppOpener.find(context, name) ?: return "I couldn't find an app called $name."
+            val app = AppOpener.find(appContext, name) ?: return "I couldn't find an app called $name."
             val (label, packageName) = app
             HandsModeSafetyPolicy.getHardBlockReason(packageName, label)?.let { return it }
-            AppOpener.open(context, name)
-            handler.postDelayed({ start(goal, setOf(packageName)) }, 3000L)
+            if (!AppOpener.openPackage(appContext, packageName)) {
+                return "I couldn't open $label on this phone."
+            }
+            scheduleStart(3000L) {
+                if (!HandsModeStateHolder.state.value.enabled) return@scheduleStart
+                if (YunaHandsAccessibilityService.instance == null) return@scheduleStart
+                starter?.invoke(goal, setOf(packageName))
+            }
         } else {
             // Work on whatever app is in front once the keyboard has closed
-            handler.postDelayed({
-                val front = runCatching { service.rootInActiveWindow?.packageName?.toString() }.getOrNull()
-                val allowed = if (front != null && front != context.packageName &&
+            scheduleStart(1500L) {
+                if (!HandsModeStateHolder.state.value.enabled) return@scheduleStart
+                val liveService = YunaHandsAccessibilityService.instance ?: return@scheduleStart
+                val start = starter ?: return@scheduleStart
+                val root = runCatching { liveService.rootInActiveWindow }.getOrNull()
+                val front = try {
+                    root?.packageName?.toString()
+                } finally {
+                    if (root != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        @Suppress("DEPRECATION")
+                        root.recycle()
+                    }
+                }
+                val allowed = if (front != null && front != appContext.packageName &&
                     HandsModeSafetyPolicy.getHardBlockReason(front) == null
                 ) setOf(front) else emptySet()
                 start(goal, allowed)
-            }, 1500L)
+            }
         }
         return "On it. Watch the pointer, and tap STOP to cancel."
     }

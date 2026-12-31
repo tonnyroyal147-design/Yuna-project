@@ -6,6 +6,7 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.suspendCancellableCoroutine
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
 /**
@@ -19,10 +20,21 @@ object OnDeviceScreenOcr {
     }
 
     suspend fun recognizeText(bitmap: Bitmap): String {
-        if (bitmap.isRecycled) return ""
+        if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return ""
+        // Own an immutable software ARGB_8888 copy so callers can recycle or cancel safely
+        // without triggering native pixel unlock failures in ML Kit (pipeline_jni.cc).
+        val ownedCopy = runCatching {
+            bitmap.copy(Bitmap.Config.ARGB_8888, false)
+        }.getOrNull() ?: return ""
+        val recycled = AtomicBoolean(false)
+        fun recycleOwnedCopy() {
+            if (recycled.compareAndSet(false, true) && !ownedCopy.isRecycled) {
+                ownedCopy.recycle()
+            }
+        }
         return suspendCancellableCoroutine { continuation ->
             try {
-                val image = InputImage.fromBitmap(bitmap, 0)
+                val image = InputImage.fromBitmap(ownedCopy, 0)
                 recognizer.process(image)
                     .addOnSuccessListener { visionText ->
                         if (continuation.isActive) {
@@ -35,7 +47,11 @@ object OnDeviceScreenOcr {
                             continuation.resume("")
                         }
                     }
+                    .addOnCompleteListener {
+                        recycleOwnedCopy()
+                    }
             } catch (e: Exception) {
+                recycleOwnedCopy()
                 Log.w(TAG, "Failed to create InputImage from bitmap", e)
                 if (continuation.isActive) {
                     continuation.resume("")

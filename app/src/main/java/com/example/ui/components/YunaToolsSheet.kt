@@ -16,13 +16,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Launch
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Launch
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Place
@@ -125,7 +125,8 @@ fun YunaToolsSheet(
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
-            YunaSelfCheck()
+
+            Spacer(Modifier.height(8.dp))
 
             PrimaryTabRow(selectedTabIndex = selectedTab) {
                 Tab(
@@ -156,6 +157,7 @@ fun YunaToolsSheet(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
             ) {
+                YunaSelfCheck()
                 when (selectedTab) {
                     0 -> ToolsActionsTab(
                         connectors = connectors,
@@ -344,7 +346,7 @@ private fun ToolsActionsTab(
                 OutlinedTextField(
                     value = appQuery,
                     onValueChange = { appQuery = it },
-                    leadingIcon = { Icon(Icons.Rounded.Launch, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Launch, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     placeholder = { Text("Open app name") },
                     singleLine = true,
                     modifier = Modifier.weight(1f).testTag("tools_open_app_input")

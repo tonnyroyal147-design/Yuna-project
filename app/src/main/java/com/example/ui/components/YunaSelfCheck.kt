@@ -9,20 +9,27 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.service.HandsModeStateHolder
 import com.example.service.YunaHandsAccessibilityService
 import com.example.service.YunaLedgeAccessibilityService
@@ -60,24 +67,40 @@ private fun runChecks(context: Context): List<CheckItem> {
 @Composable
 fun YunaSelfCheck() {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var results by remember { mutableStateOf<List<CheckItem>?>(null) }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && results != null) {
+                results = runChecks(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Column(Modifier.fillMaxWidth()) {
         TextButton(onClick = { results = if (results == null) runChecks(context) else null }) {
             Text(if (results == null) "Self-check" else "Hide self-check")
         }
         results?.forEach { item ->
-            Text(
-                text = (if (item.ok) "✅  " else "❌  ") + item.title,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .clickable(enabled = !item.ok && item.fix != null) {
                         item.fix?.let { runCatching { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
                     }
-                    .padding(vertical = 4.dp, horizontal = 12.dp)
-            )
+                    .padding(horizontal = 12.dp)
+            ) {
+                Text(
+                    text = (if (item.ok) "✅  " else "❌  ") + item.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
         }
     }
 }

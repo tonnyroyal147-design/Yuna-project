@@ -297,7 +297,7 @@ fun YunaAvatar(
 
         val prevSet = activeSetShown
         val isSetSwitch = prevSet != null && prevSet != nextSet
-        val snap = if (isSetSwitch && prevSet != null) {
+        val snap = if (isSetSwitch) {
             frameLoader.copyFrameSnapshot(prevSet, currentFrameIdx)
         } else {
             null

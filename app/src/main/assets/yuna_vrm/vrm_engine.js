@@ -330,6 +330,7 @@ function autoFrameVrm(resetUserView = false) {
     currentVrm.scene.position.y - offsetY,
     currentVrm.scene.position.z - offsetZ
   );
+  baseSceneY = null;
   currentVrm.scene.updateMatrixWorld(true);
   modelBounds.setFromObject(currentVrm.scene);
   modelBounds.getSize(size);

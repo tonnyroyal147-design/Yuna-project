@@ -24,6 +24,8 @@ object ScreenFrameHolder {
     private val _oneShotFrameSeq = MutableStateFlow(0L)
     val oneShotFrameSeq: StateFlow<Long> = _oneShotFrameSeq.asStateFlow()
 
+    private val frameLock = Any()
+
     @Volatile
     private var latestFrame: Bitmap? = null
 
@@ -33,8 +35,10 @@ object ScreenFrameHolder {
     fun setSharing(active: Boolean) {
         _isSharing.value = active
         if (!active) {
-            latestFrame?.let { if (!it.isRecycled) it.recycle() }
-            latestFrame = null
+            synchronized(frameLock) {
+                latestFrame?.let { if (!it.isRecycled) it.recycle() }
+                latestFrame = null
+            }
             _hasFrame.value = false
         }
     }
@@ -44,19 +48,23 @@ object ScreenFrameHolder {
     }
 
     fun updateFrame(bitmap: Bitmap) {
-        val prev = latestFrame
-        latestFrame = bitmap
-        if (prev != null && prev !== bitmap && !prev.isRecycled) {
-            prev.recycle()
+        synchronized(frameLock) {
+            val prev = latestFrame
+            latestFrame = bitmap
+            if (prev != null && prev !== bitmap && !prev.isRecycled) {
+                prev.recycle()
+            }
         }
         _hasFrame.value = true
     }
 
     fun deliverOneShotFrame(bitmap: Bitmap) {
-        val prev = pendingOneShotFrame
-        pendingOneShotFrame = bitmap
-        if (prev != null && prev !== bitmap && !prev.isRecycled) {
-            prev.recycle()
+        synchronized(frameLock) {
+            val prev = pendingOneShotFrame
+            pendingOneShotFrame = bitmap
+            if (prev != null && prev !== bitmap && !prev.isRecycled) {
+                prev.recycle()
+            }
         }
         _oneShotFrameSeq.value = oneShotSeqCounter.incrementAndGet()
     }
@@ -66,26 +74,32 @@ object ScreenFrameHolder {
      * so screenshots are never retained in memory after being handed off to the vision call.
      */
     fun consumeOneShotFrameAndClear(): Bitmap? {
-        val bmp = pendingOneShotFrame
-        pendingOneShotFrame = null
-        return if (bmp != null && !bmp.isRecycled) bmp else null
+        return synchronized(frameLock) {
+            val bmp = pendingOneShotFrame
+            pendingOneShotFrame = null
+            if (bmp != null && !bmp.isRecycled) bmp else null
+        }
     }
 
     fun clearAllFrames() {
-        latestFrame?.let { if (!it.isRecycled) it.recycle() }
-        latestFrame = null
-        pendingOneShotFrame?.let { if (!it.isRecycled) it.recycle() }
-        pendingOneShotFrame = null
+        synchronized(frameLock) {
+            latestFrame?.let { if (!it.isRecycled) it.recycle() }
+            latestFrame = null
+            pendingOneShotFrame?.let { if (!it.isRecycled) it.recycle() }
+            pendingOneShotFrame = null
+        }
         _hasFrame.value = false
         _isLooking.value = false
     }
 
     fun getLatestFrameCopy(): Bitmap? {
-        val current = latestFrame ?: return null
-        return if (!current.isRecycled) {
-            current.copy(Bitmap.Config.ARGB_8888, false)
-        } else {
-            null
+        return synchronized(frameLock) {
+            val current = latestFrame ?: return@synchronized null
+            if (!current.isRecycled) {
+                runCatching { current.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
+            } else {
+                null
+            }
         }
     }
 }

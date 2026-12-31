@@ -23,6 +23,8 @@ object CameraFrameHolder {
 
     private val lastFrameAtMs = AtomicLong(0L)
 
+    private val frameLock = Any()
+
     @Volatile
     private var latestFrame: Bitmap? = null
 
@@ -68,21 +70,25 @@ object CameraFrameHolder {
             return
         }
         lastFrameAtMs.set(nowMs)
-        val prev = latestFrame
-        latestFrame = bitmap
-        if (prev != null && prev !== bitmap && !prev.isRecycled) {
-            prev.recycle()
+        synchronized(frameLock) {
+            val prev = latestFrame
+            latestFrame = bitmap
+            if (prev != null && prev !== bitmap && !prev.isRecycled) {
+                prev.recycle()
+            }
         }
         _state.update { it.copy(hasFrame = true) }
     }
 
     fun getLatestFrameCopy(): Bitmap? {
         if (!_state.value.isActive) return null
-        val current = latestFrame ?: return null
-        return if (!current.isRecycled) {
-            runCatching { current.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
-        } else {
-            null
+        return synchronized(frameLock) {
+            val current = latestFrame ?: return@synchronized null
+            if (!current.isRecycled) {
+                runCatching { current.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
+            } else {
+                null
+            }
         }
     }
 
@@ -98,10 +104,12 @@ object CameraFrameHolder {
     }
 
     private fun clearBitmapOnly() {
-        val prev = latestFrame
-        latestFrame = null
-        if (prev != null && !prev.isRecycled) {
-            prev.recycle()
+        synchronized(frameLock) {
+            val prev = latestFrame
+            latestFrame = null
+            if (prev != null && !prev.isRecycled) {
+                prev.recycle()
+            }
         }
     }
 }

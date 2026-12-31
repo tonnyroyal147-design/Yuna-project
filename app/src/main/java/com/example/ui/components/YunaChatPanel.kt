@@ -37,7 +37,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.ScreenShare
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -52,7 +56,6 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LiveTv
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.MusicNote
@@ -60,13 +63,10 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.ScreenShare
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VolumeOff
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -305,7 +305,7 @@ fun YunaChatPanel(
                     }
                     val pillIcon = when (mode) {
                         YunaMode.GAMING -> Icons.Rounded.SportsEsports
-                        YunaMode.STUDY -> Icons.Rounded.MenuBook
+                        YunaMode.STUDY -> Icons.AutoMirrored.Rounded.MenuBook
                         YunaMode.WORK -> Icons.Rounded.Code
                         YunaMode.CHAT -> Icons.Rounded.Forum
                     }
@@ -842,7 +842,7 @@ private fun ChatBubble(message: ChatMessage) {
                     badgeText.contains("cam", ignoreCase = true) -> Icons.Rounded.PhotoCamera
                     badgeText.startsWith("Photo", ignoreCase = true) -> Icons.Rounded.Image
                     badgeText.startsWith("File", ignoreCase = true) -> Icons.Rounded.AttachFile
-                    else -> Icons.Rounded.ScreenShare
+                    else -> Icons.AutoMirrored.Rounded.ScreenShare
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1135,7 +1135,7 @@ private fun LiveCameraBanner(
                         modifier = Modifier.testTag("live_camera_voice_toggle")
                     ) {
                         Icon(
-                            imageVector = if (proactiveVoice) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
+                            imageVector = if (proactiveVoice) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
                             contentDescription = "Toggle Voice Commentary",
                             tint = if (proactiveVoice) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                             modifier = Modifier.size(20.dp)
@@ -1322,7 +1322,7 @@ private fun ChatPlusMenuTray(
                     .horizontalScroll(rememberScrollState())
             ) {
                 PlusActionTile(
-                    icon = Icons.Rounded.ScreenShare,
+                    icon = Icons.AutoMirrored.Rounded.ScreenShare,
                     title = stringResource(R.string.plus_action_screen_share),
                     subtitle = stringResource(R.string.plus_action_screen_share_sub),
                     containerColor = if (isSharingScreen) extras.mintPill else MaterialTheme.colorScheme.surface,
@@ -1354,7 +1354,7 @@ private fun ChatPlusMenuTray(
                     tag = "plus_watch_with_me"
                 )
                 PlusActionTile(
-                    icon = Icons.Rounded.MenuBook,
+                    icon = Icons.AutoMirrored.Rounded.MenuBook,
                     title = stringResource(R.string.plus_action_knowledge),
                     subtitle = stringResource(R.string.plus_action_knowledge_sub),
                     containerColor = extras.lavenderPill.copy(alpha = 0.72f),

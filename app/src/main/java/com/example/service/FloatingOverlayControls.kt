@@ -673,7 +673,7 @@ object FloatingQuickReplyRouter {
         var screenNote = ""
         var decision = route(withImage = frame != null)
         if (frame != null && decision !is BrainRouteDecision.ExecuteCloud) {
-            frame?.let { if (!it.isRecycled) it.recycle() }
+            if (!frame.isRecycled) frame.recycle()
             frame = null
             decision = route(withImage = false)
             screenNote = "\n(I couldn't use your screen with the current model or mode.)"

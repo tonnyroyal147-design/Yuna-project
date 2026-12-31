@@ -100,12 +100,13 @@ class YunaHandsAccessibilityService : AccessibilityService() {
         val fromX = params.x
         val fromY = params.y
         for (step in 1..12) {
+            if (!HandsModeStateHolder.isActivelyRunning()) return@withContext
             params.x = fromX + (x - fromX) * step / 12
             params.y = fromY + (y - fromY) * step / 12
             runCatching { wm.updateViewLayout(view, params) }
             delay(28L)
         }
-        delay(250L)
+        if (HandsModeStateHolder.isActivelyRunning()) delay(250L)
     }
 
     fun hidePointer() {
@@ -135,12 +136,14 @@ class YunaHandsAccessibilityService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
+        hidePointer()
         if (instance === this) instance = null
         HandsModeStateHolder.setServiceConnected(false)
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
+        hidePointer()
         if (instance === this) instance = null
         HandsModeStateHolder.setServiceConnected(false)
         super.onDestroy()
@@ -248,6 +251,9 @@ class YunaHandsAccessibilityService : AccessibilityService() {
                         Result.failure(IllegalArgumentException("No valid tap target found."))
                     } else {
                         pointAt(tapX, tapY)
+                        if (!HandsModeStateHolder.isActivelyRunning()) {
+                            return Result.failure(IllegalStateException("Hands mode is stopped."))
+                        }
                         val clickedNode = findNodeByBounds(root, target)
                         val didClick = if (clickedNode != null) {
                             try {
@@ -267,7 +273,12 @@ class YunaHandsAccessibilityService : AccessibilityService() {
                 }
                 HandsActionType.TYPE -> {
                     val target = action.elementId?.let { lastSnapshotElements[it] }
-                    target?.let { pointAt(it.centerX, it.centerY) }
+                    target?.let {
+                        pointAt(it.centerX, it.centerY)
+                        if (!HandsModeStateHolder.isActivelyRunning()) {
+                            return Result.failure(IllegalStateException("Hands mode is stopped."))
+                        }
+                    }
                     val editable = findEditableNode(root, target)
                         ?: return Result.failure(IllegalStateException("No non-password text field found to type into."))
                     try {
