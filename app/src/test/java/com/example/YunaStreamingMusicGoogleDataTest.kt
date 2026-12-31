@@ -122,4 +122,93 @@ class YunaStreamingMusicGoogleDataTest {
 
         store.clear()
     }
+
+    @Test
+    fun streamingOverlay_alertsCoachTipsAndMicToggle() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val store = ViewModelStore()
+        val vm = ViewModelProvider(
+            store,
+            ViewModelProvider.AndroidViewModelFactory.getInstance(app)
+        )[YunaViewModel::class.java]
+
+        vm.toggleStreamingOverlay(false)
+        assertFalse(vm.uiState.value.streaming.isOverlayEnabled)
+        vm.toggleStreamingOverlay(true)
+        assertTrue(vm.uiState.value.streaming.isOverlayEnabled)
+
+        vm.toggleGameCoachTips(false)
+        assertFalse(vm.uiState.value.streaming.enableGameCoachTips)
+        vm.toggleGameCoachTips(true)
+        assertTrue(vm.uiState.value.streaming.enableGameCoachTips)
+
+        val initialTip = vm.uiState.value.streaming.latestCoachTip
+        vm.requestNextCoachTip()
+        assertTrue(vm.uiState.value.streaming.latestCoachTip != initialTip)
+
+        vm.triggerTestStreamAlert()
+        assertNotNull(vm.uiState.value.streaming.activeAlert)
+        assertTrue(vm.uiState.value.streaming.recentAlerts.isNotEmpty())
+        vm.dismissStreamAlert()
+        assertEquals(null, vm.uiState.value.streaming.activeAlert)
+
+        val initialMic = vm.uiState.value.streaming.includeMic
+        vm.toggleStreamingMic()
+        assertEquals(!initialMic, vm.uiState.value.streaming.includeMic)
+
+        store.clear()
+    }
+
+    @Test
+    fun adaptiveMusic_switchesMoodAndVolumeOnStreamState() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val store = ViewModelStore()
+        val vm = ViewModelProvider(
+            store,
+            ViewModelProvider.AndroidViewModelFactory.getInstance(app)
+        )[YunaViewModel::class.java]
+
+        vm.setMusicVolume(0.45f)
+        assertEquals(0.45f, vm.uiState.value.musicStudio.masterVolume, 0.01f)
+
+        vm.toggleAdaptiveMusic(true)
+        assertTrue(vm.uiState.value.musicStudio.isAdaptiveEnabled)
+        assertEquals(MusicGenre.LOFI, vm.uiState.value.musicStudio.genre)
+
+        vm.startStreaming("rtmp://live.twitch.tv/app", "key", "1080p 60fps", 4500, true, true)
+        assertEquals(MusicGenre.SYNTHWAVE, vm.uiState.value.musicStudio.genre)
+        assertEquals(122, vm.uiState.value.musicStudio.tempoBpm)
+
+        vm.stopStreaming()
+        assertEquals(MusicGenre.LOFI, vm.uiState.value.musicStudio.genre)
+
+        vm.stopMusic()
+        store.clear()
+    }
+
+    @Test
+    fun liveCamera_preservesContinuousAwarenessStateAcrossCameraFrameUpdates() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val store = ViewModelStore()
+        val vm = ViewModelProvider(
+            store,
+            ViewModelProvider.AndroidViewModelFactory.getInstance(app)
+        )[YunaViewModel::class.java]
+
+        vm.toggleContinuousCameraAwareness(true)
+        vm.toggleProactiveVoiceCommentary(false)
+        assertTrue(vm.uiState.value.liveCamera.continuousAwarenessEnabled)
+        assertFalse(vm.uiState.value.liveCamera.proactiveVoiceCommentaryEnabled)
+
+        vm.startLiveCamera(com.example.model.CameraLensFacing.BACK)
+        assertTrue(vm.uiState.value.liveCamera.isActive)
+        assertTrue(vm.uiState.value.liveCamera.continuousAwarenessEnabled)
+        assertFalse(vm.uiState.value.liveCamera.proactiveVoiceCommentaryEnabled)
+
+        vm.stopLiveCamera()
+        assertFalse(vm.uiState.value.liveCamera.isActive)
+        assertTrue(vm.uiState.value.liveCamera.continuousAwarenessEnabled)
+
+        store.clear()
+    }
 }

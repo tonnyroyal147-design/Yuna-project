@@ -1065,10 +1065,10 @@ private fun LiveCameraBanner(
             .fillMaxWidth()
             .testTag("live_camera_banner")
     ) {
-        Column(modifier = Modifier.padding(vertical = 4.dp)) {
+        Column(modifier = Modifier.padding(vertical = 2.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.padding(start = 12.dp, end = 4.dp)
             ) {
                 Box(
@@ -1089,77 +1089,6 @@ private fun LiveCameraBanner(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-
-                // Continuous Awareness toggle
-                IconButton(
-                    onClick = { onToggleContinuousAwareness(!continuousAwareness) },
-                    modifier = Modifier.size(32.dp).testTag("live_camera_awareness_toggle")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Visibility,
-                        contentDescription = "Toggle Continuous Awareness",
-                        tint = if (continuousAwareness) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                // Proactive Voice Commentary toggle
-                if (continuousAwareness) {
-                    IconButton(
-                        onClick = { onToggleProactiveVoice(!proactiveVoice) },
-                        modifier = Modifier.size(32.dp).testTag("live_camera_voice_toggle")
-                    ) {
-                        Icon(
-                            imageVector = if (proactiveVoice) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
-                            contentDescription = "Toggle Voice Commentary",
-                            tint = if (proactiveVoice) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-
-                IconButton(
-                    onClick = onFlipCamera,
-                    modifier = Modifier.size(32.dp).testTag("live_camera_flip_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Cameraswitch,
-                        contentDescription = stringResource(R.string.live_cam_flip),
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                if (hasFrame) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable(onClick = onAskView)
-                            .testTag("live_camera_ask_button")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = "Look",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-                }
-
                 TextButton(
                     onClick = onStop,
                     modifier = Modifier.testTag("live_camera_stop_button")
@@ -1179,6 +1108,87 @@ private fun LiveCameraBanner(
                 }
             }
 
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp)
+            ) {
+                // Continuous Awareness toggle
+                IconButton(
+                    onClick = { onToggleContinuousAwareness(!continuousAwareness) },
+                    modifier = Modifier.testTag("live_camera_awareness_toggle")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Visibility,
+                        contentDescription = "Toggle Continuous Awareness",
+                        tint = if (continuousAwareness) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                // Proactive Voice Commentary toggle
+                if (continuousAwareness) {
+                    IconButton(
+                        onClick = { onToggleProactiveVoice(!proactiveVoice) },
+                        modifier = Modifier.testTag("live_camera_voice_toggle")
+                    ) {
+                        Icon(
+                            imageVector = if (proactiveVoice) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
+                            contentDescription = "Toggle Voice Commentary",
+                            tint = if (proactiveVoice) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = onFlipCamera,
+                    modifier = Modifier.testTag("live_camera_flip_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Cameraswitch,
+                        contentDescription = stringResource(R.string.live_cam_flip),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                Spacer(Modifier.weight(1f))
+
+                if (hasFrame) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(onClick = onAskView)
+                            .testTag("live_camera_ask_button")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "Look",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+
             // Proactive Observation Commentary
             if (continuousAwareness && latestCommentary.isNotBlank()) {
                 Surface(
@@ -1186,7 +1196,7 @@ private fun LiveCameraBanner(
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
                     Text(
                         text = "👀 $latestCommentary",

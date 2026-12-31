@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
@@ -159,14 +160,14 @@ class YunaCameraPlusFilesTest {
 
         composeRule.onNodeWithTag("chat_plus_menu").assertIsDisplayed()
         composeRule.onNodeWithTag("chat_plus_button").performClick()
-        composeRule.onNodeWithTag("plus_front_camera").performClick()
-        composeRule.onNodeWithTag("plus_back_camera").performClick()
-        composeRule.onNodeWithTag("plus_pick_photo").performClick()
-        composeRule.onNodeWithTag("plus_pick_file").performClick()
-        composeRule.onNodeWithTag("plus_screen_share").performClick()
-        composeRule.onNodeWithTag("plus_watch_with_me").performClick()
-        composeRule.onNodeWithTag("plus_knowledge").performClick()
-        composeRule.onNodeWithTag("plus_tools").performClick()
+        composeRule.onNodeWithTag("plus_front_camera").performScrollTo().performClick()
+        composeRule.onNodeWithTag("plus_back_camera").performScrollTo().performClick()
+        composeRule.onNodeWithTag("plus_pick_photo").performScrollTo().performClick()
+        composeRule.onNodeWithTag("plus_pick_file").performScrollTo().performClick()
+        composeRule.onNodeWithTag("plus_screen_share").performScrollTo().performClick()
+        composeRule.onNodeWithTag("plus_watch_with_me").performScrollTo().performClick()
+        composeRule.onNodeWithTag("plus_knowledge").performScrollTo().performClick()
+        composeRule.onNodeWithTag("plus_tools").performScrollTo().performClick()
 
         assertTrue(plusToggled)
         assertTrue(frontClicked)

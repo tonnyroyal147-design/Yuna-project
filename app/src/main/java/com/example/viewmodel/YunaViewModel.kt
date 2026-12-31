@@ -168,6 +168,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -317,6 +318,8 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
             }
         },
         onSpeakingChanged = { speaking ->
+            val shouldDuck = speaking && _uiState.value.musicStudio.isAdaptiveEnabled
+            musicSynth.setDucking(shouldDuck)
             _uiState.update { state ->
                 val expr = when {
                     speaking -> activeSpeechExpression
@@ -324,7 +327,11 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                     state.aiState is AiResponseState.Thinking -> YunaExpression.THINKING
                     else -> YunaExpression.IDLE
                 }
-                state.copy(isSpeaking = speaking, expression = expr)
+                state.copy(
+                    isSpeaking = speaking,
+                    expression = expr,
+                    musicStudio = state.musicStudio.copy(isDuckingForSpeech = shouldDuck)
+                )
             }
             if (!speaking) {
                 scheduleInactivitySleep()
@@ -587,7 +594,15 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         // Observe live in-app front/back camera state (frames live strictly in RAM)
         viewModelScope.launch {
             CameraFrameHolder.state.collect { camState ->
-                _uiState.update { it.copy(liveCamera = camState) }
+                _uiState.update {
+                    it.copy(
+                        liveCamera = it.liveCamera.copy(
+                            isActive = camState.isActive,
+                            lensFacing = camState.lensFacing,
+                            hasFrame = camState.hasFrame
+                        )
+                    )
+                }
             }
         }
         // Lightweight zero-permission music playback check for gentle dance reaction
@@ -7056,6 +7071,50 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         showSnack(if (!curr) "Mic unmuted." else "Mic muted.")
     }
 
+    // ---- Music Generator Studio (Synthesizer, Adaptive Soundtrack & AI Composer) ----
+
+    fun setMusicStudioVisible(visible: Boolean) {
+        recordUserActivity(wakeIfSleeping = false)
+        _uiState.update { it.copy(showMusicStudio = visible) }
+    }
+
+    fun selectMusicGenre(genre: MusicGenre) {
+        _uiState.update {
+            it.copy(
+                musicStudio = it.musicStudio.copy(
+                    genre = genre,
+                    tempoBpm = genre.defaultTempo,
+                    currentTrackTitle = "Yuna ${genre.label} Mix"
+                )
+            )
+        }
+        if (_uiState.value.musicStudio.isPlaying) {
+            playMusic()
+        }
+    }
+
+    fun playMusic() {
+        val ms = _uiState.value.musicStudio
+        val duck = _uiState.value.isSpeaking && ms.isAdaptiveEnabled
+        musicSynth.start(viewModelScope, ms.genre, ms.tempoBpm, ducking = duck, volume = ms.masterVolume)
+        _uiState.update {
+            it.copy(
+                musicStudio = it.musicStudio.copy(isPlaying = true, isDuckingForSpeech = duck)
+            )
+        }
+        logAction(ActionLogCategory.MUSIC, "Started synthesizer", "${ms.genre.label} (${ms.tempoBpm} BPM)")
+    }
+
+    fun stopMusic() {
+        musicSynth.stop()
+        _uiState.update {
+            it.copy(
+                musicStudio = it.musicStudio.copy(isPlaying = false, isDuckingForSpeech = false)
+            )
+        }
+        logAction(ActionLogCategory.MUSIC, "Stopped synthesizer", "Music paused")
+    }
+
     fun toggleAdaptiveMusic(enabled: Boolean) {
         _uiState.update {
             it.copy(
@@ -7124,7 +7183,9 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 )
             }
-            musicSynth.start(viewModelScope, _uiState.value.musicStudio.genre, _uiState.value.musicStudio.tempoBpm)
+            val ms = _uiState.value.musicStudio
+            val duck = _uiState.value.isSpeaking && ms.isAdaptiveEnabled
+            musicSynth.start(viewModelScope, ms.genre, ms.tempoBpm, ducking = duck, volume = ms.masterVolume)
             logAction(ActionLogCategory.MUSIC, "Generated AI Melody", clean)
             showSnack("Composed & playing: $trackName")
         }
@@ -7132,6 +7193,7 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        continuousAwarenessJob?.cancel()
         musicSynth.stop()
         com.example.service.Skydive.starter = null
         WatchWithMeManager.onSpeakReply = null

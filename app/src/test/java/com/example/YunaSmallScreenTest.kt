@@ -39,7 +39,11 @@ import com.example.model.YunaMode
 import com.example.model.YunaOutfit
 import com.example.model.YunaReminder
 import com.example.model.YunaUiState
+import com.example.ui.YunaAvatarActions
+import com.example.ui.YunaChatActions
 import com.example.ui.YunaScreen
+import com.example.ui.YunaScreenActions
+import com.example.ui.YunaSettingsActions
 import com.example.ui.theme.YunaTheme
 import com.example.viewmodel.YunaViewModel
 import com.example.voice.YunaVoiceCommand
@@ -119,100 +123,65 @@ class YunaSmallScreenTest {
             YunaTheme(darkTheme = false) {
                 YunaScreen(
                     state = stateHolder.value,
-                    onTapYuna = onTapYuna,
-                    onHeadPat = onHeadPat,
-                    onBodyTap = onBodyTap,
-                    onDragChanged = onDragChanged,
-                    onToggleSleep = onToggleSleep,
-                    onToggleChatExpanded = {
-                        val cur = stateHolder.value
-                        val nextExp = !cur.chatExpanded
-                        stateHolder.value = cur.copy(
-                            chatExpanded = nextExp,
-                            chatPanelFraction = if (nextExp) 0.40f else 0.16f
+                    actions = YunaScreenActions(
+                        avatar = YunaAvatarActions(
+                            onTapYuna = onTapYuna,
+                            onHeadPat = onHeadPat,
+                            onBodyTap = onBodyTap,
+                            onDragChanged = onDragChanged,
+                            onToggleSleep = onToggleSleep,
+                            onOpenOutfitPicker = onOpenOutfitPicker,
+                            onCloseOutfitPicker = onCloseOutfitPicker,
+                            onSelectOutfit = onSelectOutfit,
+                            onToggleDanceToMusic = onToggleDanceToMusic,
+                            onToggleChibiMode = onToggleChibiMode,
+                            onToggleNightGlow = onToggleNightGlow,
+                            onTogglePillow = onTogglePillow,
+                            onSelectAccessory = onSelectAccessory,
+                            onCycleAvatarSize = onCycleAvatarSize,
+                            onSetYunaHidden = onSetYunaHidden,
+                            onToggleMotionPanel = onToggleMotionPanel
+                        ),
+                        chat = YunaChatActions(
+                            onToggleChatExpanded = {
+                                val cur = stateHolder.value
+                                val nextExp = !cur.chatExpanded
+                                stateHolder.value = cur.copy(
+                                    chatExpanded = nextExp,
+                                    chatPanelFraction = if (nextExp) 0.40f else 0.16f
+                                )
+                            },
+                            onAdjustChatPanelFraction = { delta ->
+                                onAdjustChatPanelFraction(delta)
+                                val cur = stateHolder.value
+                                val next = (cur.chatPanelFraction + delta).coerceIn(0.16f, 0.58f)
+                                stateHolder.value = cur.copy(
+                                    chatPanelFraction = next,
+                                    chatExpanded = next > 0.17f
+                                )
+                            },
+                            onUserTyping = onUserTyping,
+                            onLaunchGame = onLaunchGame,
+                            onAnswerTrivia = onAnswerTrivia,
+                            onNextTrivia = onNextTrivia,
+                            onRestartGame = onRestartGame,
+                            onSubmitWordChain = onSubmitWordChain,
+                            onHintWordChain = onHintWordChain,
+                            onAskTwentyQuestions = onAskTwentyQuestions,
+                            onCloseGame = onCloseGame,
+                            onToggleHandsFree = onToggleHandsFree
+                        ),
+                        settings = YunaSettingsActions(
+                            onOpenMoodSheet = onOpenMoodSheet,
+                            onCloseMoodSheet = onCloseMoodSheet,
+                            onCheckInMood = onCheckInMood,
+                            onOpenSettings = onOpenSettings,
+                            onOpenReminders = onOpenReminders,
+                            onAddReminder = onAddReminder,
+                            onDeleteReminder = onDeleteReminder,
+                            onDismissReminderAlert = onDismissReminderAlert
                         )
-                    },
-                    onAdjustChatPanelFraction = { delta ->
-                        onAdjustChatPanelFraction(delta)
-                        val cur = stateHolder.value
-                        val next = (cur.chatPanelFraction + delta).coerceIn(0.16f, 0.58f)
-                        stateHolder.value = cur.copy(
-                            chatPanelFraction = next,
-                            chatExpanded = next > 0.17f
-                        )
-                    },
-                    onUserTyping = onUserTyping,
-                    onLaunchGame = onLaunchGame,
-                    onAnswerTrivia = onAnswerTrivia,
-                    onNextTrivia = onNextTrivia,
-                    onRestartGame = onRestartGame,
-                    onSubmitWordChain = onSubmitWordChain,
-                    onHintWordChain = onHintWordChain,
-                    onAskTwentyQuestions = onAskTwentyQuestions,
-                    onCloseGame = onCloseGame,
-                    onToggleHandsFree = onToggleHandsFree,
-                    onOpenOutfitPicker = onOpenOutfitPicker,
-                    onCloseOutfitPicker = onCloseOutfitPicker,
-                    onOpenMoodSheet = onOpenMoodSheet,
-                    onCloseMoodSheet = onCloseMoodSheet,
-                    onCheckInMood = onCheckInMood,
-                    onOpenSettings = onOpenSettings,
-                    onCloseSettings = {},
-                    onPopOutClick = {},
-                    onSelectMode = {},
-                    onSelectOutfit = onSelectOutfit,
-                    onCycleOutfit = {},
-                    onSelectRoom = {},
-                    onCycleRoom = {},
-                    onVoiceCutenessChange = {},
-                    onPreviewVoice = {},
-                    onPickSyncFolder = {},
-                    onSyncNow = {},
-                    onRestoreFromFolder = {},
-                    onDisconnectSyncFolder = {},
-                    onSendMessage = {},
-                    onMicClick = {},
-                    onScreenShareClick = {},
-                    onStopScreenShare = {},
-                    onAskAboutScreen = {},
-                    onSaveMemorySuggestion = {},
-                    onDismissMemorySuggestion = {},
-                    onToggleFocusPanel = {},
-                    onCloseFocusPanel = {},
-                    onSelectFocusMinutes = { _, _ -> },
-                    onToggleFocusStartPause = {},
-                    onResetFocusTimer = {},
-                    onOpenReminders = onOpenReminders,
-                    onCloseReminders = {},
-                    onAddReminder = onAddReminder,
-                    onToggleReminder = { _, _ -> },
-                    onDeleteReminder = onDeleteReminder,
-                    onDismissReminderAlert = onDismissReminderAlert,
-                    onStagePropTapped = {},
-                    onSaveMemory = { _, _ -> },
-                    onToggleDarkMode = {},
-                    onToggleAutoWalk = {},
-                    onToggleDanceToMusic = onToggleDanceToMusic,
-                    onToggleChibiMode = onToggleChibiMode,
-                    onToggleNightGlow = onToggleNightGlow,
-                    onTogglePillow = onTogglePillow,
-                    onSelectAccessory = onSelectAccessory,
-                    onCycleAvatarSize = onCycleAvatarSize,
-                    onSetYunaHidden = onSetYunaHidden,
-                    onToggleVoiceReplies = {},
-                    onAddWidgetClick = {},
-                    onToggleMotionPanel = onToggleMotionPanel,
-                    onCloseMotionPanel = {},
-                    onToggleVrmMode = {},
-                    onPlayMotion = {},
-                    onSelectUploadSlot = {},
-                    onPickVrmModel = {},
-                    onPickAnimationFile = {},
-                    onCommandDispatched = {},
-                    onVrmStatusJson = {},
-                    onClearChat = {},
-                    onForgetMe = {},
-                    onSnackShown = {}
+                    )
                 )
             }
         }

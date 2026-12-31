@@ -238,9 +238,9 @@ fun YunaStreamingStudioSheet(
                                 )
                                 IconButton(
                                     onClick = onRequestNextCoachTip,
-                                    modifier = Modifier.size(28.dp).testTag("btn_next_coach_tip")
+                                    modifier = Modifier.testTag("btn_next_coach_tip")
                                 ) {
-                                    Icon(Icons.Rounded.Lightbulb, contentDescription = "Next tip", modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Rounded.Lightbulb, contentDescription = "Next tip", modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -416,24 +416,24 @@ fun YunaGamingFloatingOverlay(
 
                 IconButton(
                     onClick = onToggleMic,
-                    modifier = Modifier.size(28.dp).testTag("hud_toggle_mic")
+                    modifier = Modifier.testTag("hud_toggle_mic")
                 ) {
                     Icon(
                         imageVector = if (state.includeMic) Icons.Rounded.Mic else Icons.Rounded.MicOff,
                         contentDescription = "Toggle Mic",
                         tint = if (state.includeMic) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
 
                 IconButton(
                     onClick = onOpenStudio,
-                    modifier = Modifier.size(28.dp).testTag("hud_open_studio")
+                    modifier = Modifier.testTag("hud_open_studio")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.OpenInFull,
                         contentDescription = "Open Studio",
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }

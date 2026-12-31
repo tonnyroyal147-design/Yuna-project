@@ -1,0 +1,304 @@
+package com.example.ui
+
+import androidx.compose.runtime.Immutable
+import com.example.game.YunaGameType
+import com.example.knowledge.KnowledgeChunkHit
+import com.example.model.AiBrainMode
+import com.example.model.AiProvider
+import com.example.model.DailyMood
+import com.example.model.FocusPhase
+import com.example.model.MusicGenre
+import com.example.model.OutreachEmailDraft
+import com.example.model.OutreachLead
+import com.example.model.PreparedToolDraft
+import com.example.model.VoiceProfile
+import com.example.model.YunaAccessory
+import com.example.model.YunaAnimationSet
+import com.example.model.YunaConnector
+import com.example.model.YunaExpression
+import com.example.model.YunaMode
+import com.example.model.YunaMotion
+import com.example.model.YunaOutfit
+import com.example.model.YunaRoom
+import com.example.model.YunaSkill
+import com.example.model.YunaTouchZone
+import com.example.ui.components.HandsModeActions
+import com.example.ui.components.YunaUpdateActions
+
+@Immutable
+data class YunaAvatarActions(
+    val onTapYuna: () -> Unit = {},
+    val onHeadPat: () -> Unit = {},
+    val onBodyTap: () -> Unit = {},
+    val onTouchZone: ((YunaTouchZone) -> Unit)? = null,
+    val onDragChanged: (Boolean) -> Unit = {},
+    val onToggleSleep: () -> Unit = {},
+    val onOpenOutfitPicker: () -> Unit = {},
+    val onCloseOutfitPicker: () -> Unit = {},
+    val onSelectOutfit: (YunaOutfit) -> Unit = {},
+    val onCycleOutfit: () -> Unit = {},
+    val onSelectRoom: (YunaRoom) -> Unit = {},
+    val onCycleRoom: () -> Unit = {},
+    val onStagePropTapped: () -> Unit = {},
+    val onToggleAutoWalk: (Boolean) -> Unit = {},
+    val onToggleDanceToMusic: (Boolean) -> Unit = {},
+    val onToggleChibiMode: (Boolean) -> Unit = {},
+    val onToggleNightGlow: (Boolean) -> Unit = {},
+    val onTogglePillow: (Boolean) -> Unit = {},
+    val onSelectAccessory: (YunaAccessory) -> Unit = {},
+    val onCycleAvatarSize: () -> Unit = {},
+    val onSetYunaHidden: (Boolean) -> Unit = {},
+    val onToggleMotionPanel: () -> Unit = {},
+    val onCloseMotionPanel: () -> Unit = {},
+    val onToggleVrmMode: (Boolean) -> Unit = {},
+    val onPlayMotion: (YunaMotion) -> Unit = {},
+    val onSelectUploadSlot: (YunaMotion) -> Unit = {},
+    val onPickVrmModel: () -> Unit = {},
+    val onPickAnimationFile: () -> Unit = {},
+    val onCommandDispatched: (Long) -> Unit = {},
+    val onVrmStatusJson: (String) -> Unit = {},
+    val onPreviewAnimationSet: (YunaAnimationSet?) -> Unit = {}
+)
+
+@Immutable
+data class YunaChatActions(
+    val onToggleChatExpanded: () -> Unit = {},
+    val onAdjustChatPanelFraction: (Float) -> Unit = {},
+    val onUserTyping: () -> Unit = {},
+    val onLaunchGame: (YunaGameType) -> Unit = {},
+    val onAnswerTrivia: (Int) -> Unit = {},
+    val onNextTrivia: () -> Unit = {},
+    val onRestartGame: (YunaGameType) -> Unit = {},
+    val onSubmitWordChain: (String) -> Unit = {},
+    val onHintWordChain: () -> Unit = {},
+    val onAskTwentyQuestions: (String) -> Unit = {},
+    val onCloseGame: () -> Unit = {},
+    val onToggleHandsFree: () -> Unit = {},
+    val onSelectMode: (YunaMode) -> Unit = {},
+    val onSendMessage: (String) -> Unit = {},
+    val onMicClick: () -> Unit = {},
+    val onScreenShareClick: () -> Unit = {},
+    val onStopScreenShare: () -> Unit = {},
+    val onAskAboutScreen: () -> Unit = {},
+    val onStartWatchWithMe: () -> Unit = {},
+    val onPauseResumeWatch: () -> Unit = {},
+    val onToggleWatchMute: () -> Unit = {},
+    val onReconnectWatch: () -> Unit = {},
+    val onStopWatch: () -> Unit = {},
+    val onApproveWatchNotesSave: () -> Unit = {},
+    val onDiscardWatchNotes: () -> Unit = {},
+    val onSaveMemorySuggestion: (String) -> Unit = {},
+    val onDismissMemorySuggestion: (String) -> Unit = {},
+    val onClearChat: () -> Unit = {},
+    val onToggleChattyMode: (Boolean) -> Unit = {},
+    val onTogglePlusMenu: () -> Unit = {},
+    val onStartFrontCamera: () -> Unit = {},
+    val onStartBackCamera: () -> Unit = {},
+    val onFlipLiveCamera: () -> Unit = {},
+    val onAskAboutCamera: () -> Unit = {},
+    val onStopLiveCamera: () -> Unit = {},
+    val onToggleContinuousAwareness: (Boolean) -> Unit = {},
+    val onToggleProactiveVoiceCommentary: (Boolean) -> Unit = {},
+    val onPickPhoto: () -> Unit = {},
+    val onPickAnyFile: () -> Unit = {},
+    val onClearAttachment: () -> Unit = {},
+    val onSaveAttachmentToKnowledge: () -> Unit = {}
+)
+
+@Immutable
+data class YunaSettingsActions(
+    val onOpenMoodSheet: () -> Unit = {},
+    val onCloseMoodSheet: () -> Unit = {},
+    val onCheckInMood: (DailyMood) -> Unit = {},
+    val onOpenSettings: () -> Unit = {},
+    val onCloseSettings: () -> Unit = {},
+    val onPopOutClick: () -> Unit = {},
+    val onVoiceCutenessChange: (Float) -> Unit = {},
+    val onPreviewVoice: (YunaExpression) -> Unit = {},
+    val onPickSyncFolder: () -> Unit = {},
+    val onSyncNow: () -> Unit = {},
+    val onRestoreFromFolder: () -> Unit = {},
+    val onDisconnectSyncFolder: () -> Unit = {},
+    val onToggleFocusPanel: () -> Unit = {},
+    val onCloseFocusPanel: () -> Unit = {},
+    val onSelectFocusMinutes: (Int, FocusPhase) -> Unit = { _, _ -> },
+    val onToggleFocusStartPause: () -> Unit = {},
+    val onResetFocusTimer: () -> Unit = {},
+    val onOpenReminders: () -> Unit = {},
+    val onCloseReminders: () -> Unit = {},
+    val onAddReminder: (String, Int, Boolean) -> Unit = { _, _, _ -> },
+    val onToggleReminder: (String, Boolean) -> Unit = { _, _ -> },
+    val onDeleteReminder: (String) -> Unit = {},
+    val onDismissReminderAlert: () -> Unit = {},
+    val onSaveMemory: (String, String) -> Unit = { _, _ -> },
+    val onToggleDarkMode: (Boolean) -> Unit = {},
+    val onToggleVoiceReplies: (Boolean) -> Unit = {},
+    val onAddWidgetClick: () -> Unit = {},
+    val onForgetMe: () -> Unit = {},
+    val onSnackShown: () -> Unit = {},
+    val onOpenAppSettings: () -> Unit = {},
+    val onOverlaySizeChange: (Float) -> Unit = {},
+    val onOverlayOpacityChange: (Float) -> Unit = {},
+    val onCalmModeChange: (Boolean) -> Unit = {},
+    val onClimbObjectsChange: (Boolean) -> Unit = {},
+    val onOpenAccessibilitySettings: () -> Unit = {},
+    val onOpenHandsMode: () -> Unit = {},
+    val onCloseHandsMode: () -> Unit = {},
+    val onToggleUse2dYuna: (Boolean) -> Unit = {},
+    val handsModeActions: HandsModeActions = HandsModeActions(),
+    val updateActions: YunaUpdateActions = YunaUpdateActions()
+)
+
+@Immutable
+data class YunaAiActions(
+    val onOpenAiModels: () -> Unit = {},
+    val onCloseAiModels: () -> Unit = {},
+    val onOpenVoice: () -> Unit = {},
+    val onCloseVoice: () -> Unit = {},
+    val onSelectVoiceProfile: (VoiceProfile) -> Unit = {},
+    val onPreviewVoiceProfile: (VoiceProfile) -> Unit = {},
+    val onStopVoicePreview: () -> Unit = {},
+    val onDeleteVoiceProfile: (VoiceProfile) -> Unit = {},
+    val onRestoreHiddenVoices: () -> Unit = {},
+    val onSelectPhoneTtsEngine: (String) -> Unit = {},
+    val onDownloadMorePhoneVoices: () -> Unit = {},
+    val onRefreshPhoneVoices: () -> Unit = {},
+    val onVoiceSpeedChange: (Float) -> Unit = {},
+    val onVoicePitchChange: (Float) -> Unit = {},
+    val onVoiceStyleChange: (String) -> Unit = {},
+    val onSaveElevenLabsKey: (String) -> Unit = {},
+    val onDeleteElevenLabsKey: () -> Unit = {},
+    val onSaveCustomElevenVoice: (String, String) -> Unit = { _, _ -> },
+    val onImportPiperFolder: () -> Unit = {},
+    val onImportPiperZip: () -> Unit = {},
+    val onDismissVoiceFallbackNotice: () -> Unit = {},
+    val onSelectQuickProvider: (AiProvider) -> Unit = {},
+    val onSelectHardProvider: (AiProvider) -> Unit = {},
+    val onUpdateProviderModelName: (AiProvider, String) -> Unit = { _, _ -> },
+    val onUpdateProviderBaseUrl: (AiProvider, String) -> Unit = { _, _ -> },
+    val onSaveProviderApiKey: (AiProvider, String) -> Unit = { _, _ -> },
+    val onDeleteProviderApiKey: (AiProvider) -> Unit = {},
+    val onLoadProviderModels: (AiProvider, String?) -> Unit = { _, _ -> },
+    val onTestProviderConnection: (AiProvider, String?) -> Unit = { _, _ -> },
+    val onAcceptGeminiFallback: () -> Unit = {},
+    val onDismissGeminiFallback: () -> Unit = {},
+    val onImportOnDeviceModel: () -> Unit = {},
+    val onLoadAndTestOnDeviceModel: () -> Unit = {},
+    val onUnloadOnDeviceModel: () -> Unit = {},
+    val onDeleteOnDeviceModel: () -> Unit = {},
+    val onAcceptSendOnline: () -> Unit = {},
+    val onKeepOnDevice: () -> Unit = {},
+    val onDismissOnlineSendPrompt: () -> Unit = {},
+    val onSelectBrainMode: (AiBrainMode) -> Unit = {},
+    val onTogglePrivateMode: (Boolean) -> Unit = {},
+    val onToggleWakeWord: (Boolean) -> Unit = {},
+    val onWakeWordSensitivityChange: (Float) -> Unit = {},
+    val onToggleWakeWordLowBattery: (Boolean) -> Unit = {},
+    val onImportVoskModel: () -> Unit = {}
+)
+
+@Immutable
+data class YunaLibraryActions(
+    val onOpenMemory: () -> Unit = {},
+    val onCloseMemory: () -> Unit = {},
+    val onAddMemoryRecord: (String, String) -> Unit = { _, _ -> },
+    val onEditMemoryRecord: (String, String, String) -> Unit = { _, _, _ -> },
+    val onDeleteMemoryRecord: (String) -> Unit = {},
+    val onOpenKnowledge: () -> Unit = {},
+    val onCloseKnowledge: () -> Unit = {},
+    val onImportKnowledgeDocument: () -> Unit = {},
+    val onSearchKnowledgeChunks: (String) -> List<KnowledgeChunkHit> = { emptyList() },
+    val onDeleteKnowledgeDocument: (String) -> Unit = {},
+    val onOpenSkills: () -> Unit = {},
+    val onCloseSkills: () -> Unit = {},
+    val onProposeSkill: (YunaSkill, Boolean) -> Unit = { _, _ -> },
+    val onImportSkillFile: () -> Unit = {},
+    val onApprovePendingSkill: () -> Unit = {},
+    val onRejectPendingSkill: () -> Unit = {},
+    val onToggleSkillEnabled: (String, Boolean) -> Unit = { _, _ -> },
+    val onDeleteSkill: (String) -> Unit = {},
+    val onRunSkill: (YunaSkill) -> Unit = {},
+    val onOpenIdeaLab: () -> Unit = {},
+    val onCloseIdeaLab: () -> Unit = {},
+    val onResearchIdeaLab: (String) -> Unit = {},
+    val onApproveIdeaLabSkill: (YunaSkill) -> Unit = {},
+    val onCopyIdeaLabPrompt: (String) -> Unit = {}
+)
+
+@Immutable
+data class YunaStudioActions(
+    val onOpenMorningBriefing: () -> Unit = {},
+    val onCloseMorningBriefing: () -> Unit = {},
+    val onRefreshWeather: (String) -> Unit = {},
+    val onAddDailyTask: (String) -> Unit = {},
+    val onToggleDailyTask: (String) -> Unit = {},
+    val onDeleteDailyTask: (String) -> Unit = {},
+    val onSpeakMorningBriefing: () -> Unit = {},
+    val onOpenOutreach: () -> Unit = {},
+    val onCloseOutreach: () -> Unit = {},
+    val onAddOutreachLead: (String, String, String, String, String, Int) -> Unit = { _, _, _, _, _, _ -> },
+    val onCycleLeadStage: (String) -> Unit = {},
+    val onScheduleLeadFollowUp: (String, Int) -> Unit = { _, _ -> },
+    val onOpenEmailDraft: (OutreachLead) -> Unit = {},
+    val onUpdateEmailDraft: (String, String, String) -> Unit = { _, _, _ -> },
+    val onPolishEmailDraftAi: () -> Unit = {},
+    val onCopyEmailDraft: (OutreachEmailDraft) -> Unit = {},
+    val onApproveEmailDraft: (OutreachEmailDraft) -> Unit = {},
+    val onDismissEmailDraft: () -> Unit = {},
+    val onDeleteOutreachLead: (String) -> Unit = {},
+    val onOpenStreamingStudio: () -> Unit = {},
+    val onCloseStreamingStudio: () -> Unit = {},
+    val onStartStream: (String, String, String, Int, Boolean, Boolean) -> Unit = { _, _, _, _, _, _ -> },
+    val onStopStream: () -> Unit = {},
+    val onToggleStreamingOverlay: (Boolean) -> Unit = {},
+    val onToggleGameCoachTips: (Boolean) -> Unit = {},
+    val onRequestNextCoachTip: () -> Unit = {},
+    val onDismissStreamAlert: () -> Unit = {},
+    val onTriggerTestStreamAlert: () -> Unit = {},
+    val onToggleStreamingMic: () -> Unit = {},
+    val onOpenMusicStudio: () -> Unit = {},
+    val onCloseMusicStudio: () -> Unit = {},
+    val onSelectMusicGenre: (MusicGenre) -> Unit = {},
+    val onPlayMusic: () -> Unit = {},
+    val onStopMusic: () -> Unit = {},
+    val onGenerateAiMusicTheme: (String) -> Unit = {},
+    val onToggleAdaptiveMusic: (Boolean) -> Unit = {},
+    val onMusicVolumeChange: (Float) -> Unit = {}
+)
+
+@Immutable
+data class YunaToolsActions(
+    val onOpenTools: () -> Unit = {},
+    val onCloseTools: () -> Unit = {},
+    val onCreateCalendarEvent: (PreparedToolDraft.CalendarEvent) -> Unit = {},
+    val onOpenAppTool: (String) -> Unit = {},
+    val onNavigateTool: (String) -> Unit = {},
+    val onPrepareCallTool: (String) -> Unit = {},
+    val onPrepareEmailTool: (PreparedToolDraft.Email) -> Unit = {},
+    val onPrepareSmsTool: (PreparedToolDraft.Sms) -> Unit = {},
+    val onWebSearch: (String) -> Unit = {},
+    val onGoogleSearch: (String) -> Unit = {},
+    val onGoogleMapsSearch: (String) -> Unit = {},
+    val onOpenGoogleMapsTool: (String) -> Unit = {},
+    val onOpenSourceUrl: (String) -> Unit = {},
+    val onClearActionLog: () -> Unit = {},
+    val onSaveConnector: (YunaConnector, String?, Boolean) -> Unit = { _, _, _ -> },
+    val onToggleConnector: (String, Boolean) -> Unit = { _, _ -> },
+    val onTestConnector: (String) -> Unit = {},
+    val onRunConnectorTool: (String, String, String) -> Unit = { _, _, _ -> },
+    val onDeleteConnector: (String) -> Unit = {},
+    val onToggleIncludeWebConnectors: (Boolean) -> Unit = {},
+    val onApproveConnectorCall: () -> Unit = {},
+    val onDenyConnectorCall: () -> Unit = {}
+)
+
+@Immutable
+data class YunaScreenActions(
+    val avatar: YunaAvatarActions = YunaAvatarActions(),
+    val chat: YunaChatActions = YunaChatActions(),
+    val settings: YunaSettingsActions = YunaSettingsActions(),
+    val ai: YunaAiActions = YunaAiActions(),
+    val library: YunaLibraryActions = YunaLibraryActions(),
+    val studio: YunaStudioActions = YunaStudioActions(),
+    val tools: YunaToolsActions = YunaToolsActions()
+)
