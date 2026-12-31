@@ -179,17 +179,24 @@ class HandsModeBubbleView(
 }
 
 class HandsModeOverlayController(private val context: Context) {
-    private val windowManager = context.getSystemService(WindowManager::class.java)
+    private var windowManager: WindowManager? = null
     private var bubbleView: HandsModeBubbleView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
 
     fun showOrUpdate(state: HandsModeUiState) {
-        if (!Settings.canDrawOverlays(context) || windowManager == null) return
+        // The accessibility helper may draw on screen even where overlays are switched off
+        val helper = YunaHandsAccessibilityService.instance
+        val owner: Context = helper ?: context
+        if (helper == null && !Settings.canDrawOverlays(context)) return
+        if (bubbleView == null) windowManager = owner.getSystemService(WindowManager::class.java)
+        val windowManager = windowManager ?: return
         if (bubbleView == null) {
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.WRAP_CONTENT,
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (helper != null) {
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                 } else {
                     @Suppress("DEPRECATION")
@@ -204,7 +211,7 @@ class HandsModeOverlayController(private val context: Context) {
                 y = (context.resources.displayMetrics.density * 88f).roundToInt()
             }
             val view = HandsModeBubbleView(
-                context = context,
+                context = owner,
                 onStop = { HandsModeStateHolder.requestStop() },
                 onConfirm = { HandsModeStateHolder.requestConfirm() },
                 onCancelConfirm = { HandsModeStateHolder.requestCancelConfirmation() },

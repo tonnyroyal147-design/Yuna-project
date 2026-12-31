@@ -634,6 +634,8 @@ object FloatingQuickReplyRouter {
             }
         }
 
+        Skydive.handle(context, message, isLocked)?.let { return "$it\n— Hands mode" }
+
         val offlineCmd = OfflineCommandRouter.parse(message)
         if (offlineCmd != null) {
             val out = DeviceActionExecutor.executeOffline(

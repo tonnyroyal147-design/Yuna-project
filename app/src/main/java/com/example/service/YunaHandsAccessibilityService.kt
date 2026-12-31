@@ -1,12 +1,20 @@
 package com.example.service
 
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.PixelFormat
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.os.Handler
+import android.os.Looper
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.util.DisplayMetrics
+import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -16,7 +24,10 @@ import com.example.model.HandsModeSafetyPolicy
 import com.example.model.HandsPlannedAction
 import com.example.model.HandsScreenElement
 import com.example.model.HandsScreenSnapshot
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 
 /**
@@ -37,6 +48,73 @@ class YunaHandsAccessibilityService : AccessibilityService() {
     }
 
     private var lastSnapshotElements = mutableMapOf<Int, HandsScreenElement>()
+
+    private var pointer: View? = null
+    private var pointerParams: WindowManager.LayoutParams? = null
+
+    /** Glides a small arrow to where Yuna is about to touch. */
+    private suspend fun pointAt(x: Int, y: Int) = withContext(Dispatchers.Main) {
+        val wm = getSystemService(WindowManager::class.java) ?: return@withContext
+        val d = resources.displayMetrics.density
+        if (pointer == null) {
+            val arrow = object : View(this@YunaHandsAccessibilityService) {
+                private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(150, 100, 255) }
+                private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.WHITE
+                    style = Paint.Style.STROKE
+                    strokeWidth = 2f * d
+                }
+
+                override fun onDraw(canvas: Canvas) {
+                    val path = Path().apply {
+                        moveTo(2f * d, 2f * d)
+                        lineTo(28f * d, 13f * d)
+                        lineTo(16f * d, 16f * d)
+                        lineTo(13f * d, 28f * d)
+                        close()
+                    }
+                    canvas.drawPath(path, fill)
+                    canvas.drawPath(path, edge)
+                }
+            }
+            val size = (32 * d).toInt()
+            val params = WindowManager.LayoutParams(
+                size,
+                size,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT
+            )
+            params.gravity = Gravity.TOP or Gravity.START
+            params.x = resources.displayMetrics.widthPixels / 2
+            params.y = resources.displayMetrics.heightPixels / 2
+            if (runCatching { wm.addView(arrow, params) }.isFailure) return@withContext
+            pointer = arrow
+            pointerParams = params
+        }
+        val view = pointer ?: return@withContext
+        val params = pointerParams ?: return@withContext
+        val fromX = params.x
+        val fromY = params.y
+        for (step in 1..12) {
+            params.x = fromX + (x - fromX) * step / 12
+            params.y = fromY + (y - fromY) * step / 12
+            runCatching { wm.updateViewLayout(view, params) }
+            delay(28L)
+        }
+        delay(250L)
+    }
+
+    fun hidePointer() {
+        Handler(Looper.getMainLooper()).post {
+            pointer?.let { runCatching { getSystemService(WindowManager::class.java)?.removeView(it) } }
+            pointer = null
+            pointerParams = null
+        }
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -169,6 +247,7 @@ class YunaHandsAccessibilityService : AccessibilityService() {
                     if (tapX == null || tapY == null) {
                         Result.failure(IllegalArgumentException("No valid tap target found."))
                     } else {
+                        pointAt(tapX, tapY)
                         val clickedNode = findNodeByBounds(root, target)
                         val didClick = if (clickedNode != null) {
                             try {
@@ -188,6 +267,7 @@ class YunaHandsAccessibilityService : AccessibilityService() {
                 }
                 HandsActionType.TYPE -> {
                     val target = action.elementId?.let { lastSnapshotElements[it] }
+                    target?.let { pointAt(it.centerX, it.centerY) }
                     val editable = findEditableNode(root, target)
                         ?: return Result.failure(IllegalStateException("No non-password text field found to type into."))
                     try {

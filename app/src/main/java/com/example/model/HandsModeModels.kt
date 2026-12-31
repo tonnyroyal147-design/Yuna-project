@@ -135,7 +135,9 @@ object HandsModeSafetyPolicy {
         "com.authy.authy",
         "com.duosecurity.duomobile",
         "com.microsoft.azureauthenticator",
-        "com.safaricom.mpesa.lifestyle"
+        "com.safaricom.mpesa.lifestyle",
+        "com.safaricom.mysafaricom",
+        "com.selfcare.safaricom"
     )
 
     private val HARD_BLOCKED_KEYWORDS = listOf(
@@ -143,7 +145,7 @@ object HandsModeSafetyPolicy {
         "bank", "banking", "wallet", "pay", "paypal", "venmo", "cashapp", "mpesa",
         "equity", "kcb", "coopbank", "chase", "wellsfargo", "citibank", "barclays",
         "hsbc", "revolut", "monzo", "wise", "stripe", "finance", "money", "crypto",
-        "binance", "coinbase", "kraken", "robinhood", "broker", "trading", "invest",
+        "safaricom", "m-pesa", "binance", "coinbase", "kraken", "robinhood", "broker", "trading", "invest",
         "credit", "debit", "loan", "mortgage", "checkout", "billing", "pos.",
         // Passwords & security
         "password", "passwd", "keychain", "vault", "authenticator", "bitwarden",

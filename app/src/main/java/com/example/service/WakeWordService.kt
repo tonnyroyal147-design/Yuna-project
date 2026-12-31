@@ -442,6 +442,8 @@ class WakeWordService : Service() {
         }
 
         // Offline device commands work with zero internet (even in airplane mode).
+        Skydive.handle(this, spoken, isLocked)?.let { return it }
+
         val offlineCmd = OfflineCommandRouter.parse(spoken)
         if (offlineCmd != null) {
             return DeviceActionExecutor.executeOffline(

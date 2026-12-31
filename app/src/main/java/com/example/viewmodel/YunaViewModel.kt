@@ -15,6 +15,7 @@ import android.util.Base64
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.isActive
 import com.example.BuildConfig
 import com.example.data.AiKeyStore
 import com.example.data.AiProviderClient
@@ -208,6 +209,10 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
             logAction(category, title, detail)
         }
     )
+
+    init {
+        com.example.service.Skydive.starter = { goal, apps -> handsModeController.startTask(goal, apps) }
+    }
 
     private val _uiState = MutableStateFlow(YunaUiState())
     val uiState: StateFlow<YunaUiState> = _uiState.asStateFlow()
@@ -754,6 +759,29 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 return
             }
+        }
+
+        // Make the 3D Yuna act out what was asked
+        playRequestedGesture(text)
+
+        // "open X and ..." or "skydive ..." starts Hands mode straight from the chat
+        val taskReply = if (currentAtt == null) com.example.service.Skydive.handle(app, text, isLocked) else null
+        if (taskReply != null) {
+            val updated = stateBefore.messages +
+                ChatMessage(sender = MessageSender.USER, text = text) +
+                ChatMessage(sender = MessageSender.YUNA, text = taskReply, modelLabel = "On-device · Hands mode")
+            _uiState.update {
+                it.copy(
+                    isSleeping = false,
+                    messages = updated,
+                    aiState = AiResponseState.Idle,
+                    speechBubble = shortenBubble(taskReply)
+                )
+            }
+            viewModelScope.launch { prefsRepo.saveMessages(updated) }
+            scheduleSpeechBubbleHide()
+            if (stateBefore.voiceRepliesEnabled) voiceManager.speak(taskReply, YunaExpression.HAPPY)
+            return
         }
 
         // Offline device commands (time, battery, torch, timers, alarms, reminders, media)
@@ -3622,6 +3650,29 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun playRequestedGesture(text: String) {
+        val words = text.lowercase().split(Regex("[^a-z]+")).filter { it.isNotEmpty() }
+        if (!_uiState.value.vrmState.useVrmMode || words.size > 7) return
+        val gesture = when {
+            "wave" in words -> "wave"
+            "dance" in words -> "dance"
+            "jump" in words -> "jump"
+            "cheer" in words || "clap" in words -> "happy"
+            "think" in words && words.size <= 3 -> "thinking"
+            else -> return
+        }
+        _uiState.update {
+            it.copy(
+                vrmState = it.vrmState.copy(
+                    pendingCommand = VrmBridgeCommand.PlayMotion(
+                        motionId = gesture,
+                        seq = commandSeq.incrementAndGet()
+                    )
+                )
+            )
+        }
+    }
+
     fun requestMotion(motion: YunaMotion) {
         val currentVrm = _uiState.value.vrmState
         val isLoaded = currentVrm.loadedMotions.contains(motion.id)
@@ -4636,7 +4687,7 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         val app = getApplication<Application>()
         showSnack("Importing Vosk offline model…")
         viewModelScope.launch {
-            val res = VoskWakeWordEngine.importModelFromTree(app, treeUri)
+            val res = VoskWakeWordEngine.importModelFromZip(app, treeUri)
             res.fold(
                 onSuccess = {
                     _uiState.update { it.copy(voskModelInstalled = true) }
@@ -6813,6 +6864,54 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         append("User message: ").append(userMessage)
     }
 
+    // ---- Music Studio ----
+
+    fun setMusicStudioVisible(visible: Boolean) {
+        recordUserActivity(wakeIfSleeping = false)
+        _uiState.update { it.copy(showMusicStudio = visible) }
+    }
+
+    fun selectMusicGenre(genre: MusicGenre) {
+        val current = _uiState.value.musicStudio
+        val tempo = genre.defaultTempo
+        _uiState.update {
+            it.copy(
+                musicStudio = it.musicStudio.copy(
+                    genre = genre,
+                    tempoBpm = tempo,
+                    currentTrackTitle = "${genre.label} Theme"
+                )
+            )
+        }
+        if (current.isPlaying) {
+            val updated = _uiState.value.musicStudio
+            musicSynth.start(
+                viewModelScope,
+                updated.genre,
+                updated.tempoBpm,
+                updated.isDuckingForSpeech,
+                updated.masterVolume
+            )
+        }
+    }
+
+    fun playMusic() {
+        val studio = _uiState.value.musicStudio
+        musicSynth.start(
+            viewModelScope,
+            studio.genre,
+            studio.tempoBpm,
+            studio.isDuckingForSpeech,
+            studio.masterVolume
+        )
+        _uiState.update { it.copy(musicStudio = it.musicStudio.copy(isPlaying = true)) }
+    }
+
+    fun stopMusic() {
+        musicSynth.stop()
+        _uiState.update { it.copy(musicStudio = it.musicStudio.copy(isPlaying = false)) }
+    }
+
     // ---- Streaming Studio (HD Game Streaming & RTMP) ----
 
     fun setStreamingStudioVisible(visible: Boolean) {
@@ -7034,6 +7133,7 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         musicSynth.stop()
+        com.example.service.Skydive.starter = null
         WatchWithMeManager.onSpeakReply = null
         WatchWithMeManager.onNotesSavedToMemory = null
         clearPendingOneShotBitmap()

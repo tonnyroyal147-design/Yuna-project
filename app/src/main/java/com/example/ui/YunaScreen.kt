@@ -111,6 +111,23 @@ import com.example.ui.components.YunaSettingsSheet
 import com.example.ui.components.YunaStage
 import com.example.ui.theme.LocalYunaColors
 
+/** Grouped so YunaScreen stays under Android's 255 parameter limit. */
+data class StudioActions(
+    val onGoogleSearch: (String) -> Unit = {},
+    val onGoogleMapsSearch: (String) -> Unit = {},
+    val onOpenGoogleMapsTool: (String) -> Unit = {},
+    val onOpenStreamingStudio: () -> Unit = {},
+    val onCloseStreamingStudio: () -> Unit = {},
+    val onStartStream: (String, String, String, Int, Boolean, Boolean) -> Unit = { _, _, _, _, _, _ -> },
+    val onStopStream: () -> Unit = {},
+    val onOpenMusicStudio: () -> Unit = {},
+    val onCloseMusicStudio: () -> Unit = {},
+    val onSelectMusicGenre: (MusicGenre) -> Unit = {},
+    val onPlayMusic: () -> Unit = {},
+    val onStopMusic: () -> Unit = {},
+    val onGenerateAiMusicTheme: (String) -> Unit = {},
+)
+
 @Composable
 fun YunaScreen(
     state: YunaUiState,
@@ -280,9 +297,6 @@ fun YunaScreen(
     onPrepareEmailTool: (PreparedToolDraft.Email) -> Unit = {},
     onPrepareSmsTool: (PreparedToolDraft.Sms) -> Unit = {},
     onWebSearch: (String) -> Unit = {},
-    onGoogleSearch: (String) -> Unit = {},
-    onGoogleMapsSearch: (String) -> Unit = {},
-    onOpenGoogleMapsTool: (String) -> Unit = {},
     onOpenSourceUrl: (String) -> Unit = {},
     onClearActionLog: () -> Unit = {},
     onOpenMemory: () -> Unit = {},
@@ -331,18 +345,9 @@ fun YunaScreen(
     onToggleIncludeWebConnectors: (Boolean) -> Unit = {},
     onApproveConnectorCall: () -> Unit = {},
     onDenyConnectorCall: () -> Unit = {},
-    onOpenStreamingStudio: () -> Unit = {},
-    onCloseStreamingStudio: () -> Unit = {},
-    onStartStream: (String, String, String, Int, Boolean, Boolean) -> Unit = { _, _, _, _, _, _ -> },
-    onStopStream: () -> Unit = {},
-    onOpenMusicStudio: () -> Unit = {},
-    onCloseMusicStudio: () -> Unit = {},
-    onSelectMusicGenre: (MusicGenre) -> Unit = {},
-    onPlayMusic: () -> Unit = {},
-    onStopMusic: () -> Unit = {},
-    onGenerateAiMusicTheme: (String) -> Unit = {},
     handsModeActions: HandsModeActions = HandsModeActions(),
-    updateActions: YunaUpdateActions = YunaUpdateActions()
+    updateActions: YunaUpdateActions = YunaUpdateActions(),
+    studioActions: StudioActions = StudioActions()
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val propPulse = remember { Animatable(0f) }
@@ -535,8 +540,8 @@ fun YunaScreen(
                             onPickAnyFile = onPickAnyFile,
                             onOpenKnowledge = onOpenKnowledge,
                             onOpenTools = onOpenTools,
-                            onOpenStreamingStudio = onOpenStreamingStudio,
-                            onOpenMusicStudio = onOpenMusicStudio,
+                            onOpenStreamingStudio = studioActions.onOpenStreamingStudio,
+                            onOpenMusicStudio = studioActions.onOpenMusicStudio,
                             onClearAttachment = onClearAttachment,
                             onSaveAttachmentToKnowledge = onSaveAttachmentToKnowledge,
                             onSaveMemorySuggestion = onSaveMemorySuggestion,
@@ -701,8 +706,8 @@ fun YunaScreen(
                             onPickAnyFile = onPickAnyFile,
                             onOpenKnowledge = onOpenKnowledge,
                             onOpenTools = onOpenTools,
-                            onOpenStreamingStudio = onOpenStreamingStudio,
-                            onOpenMusicStudio = onOpenMusicStudio,
+                            onOpenStreamingStudio = studioActions.onOpenStreamingStudio,
+                            onOpenMusicStudio = studioActions.onOpenMusicStudio,
                             onClearAttachment = onClearAttachment,
                             onSaveAttachmentToKnowledge = onSaveAttachmentToKnowledge,
                             onSaveMemorySuggestion = onSaveMemorySuggestion,
@@ -1035,13 +1040,13 @@ fun YunaScreen(
             onCreateCalendarEvent = onCreateCalendarEvent,
             onOpenApp = onOpenAppTool,
             onNavigate = onNavigateTool,
-            onOpenGoogleMaps = onOpenGoogleMapsTool,
+            onOpenGoogleMaps = studioActions.onOpenGoogleMapsTool,
             onPrepareCall = onPrepareCallTool,
             onPrepareEmail = onPrepareEmailTool,
             onPrepareSms = onPrepareSmsTool,
             onWebSearch = onWebSearch,
-            onGoogleSearch = onGoogleSearch,
-            onGoogleMapsSearch = onGoogleMapsSearch,
+            onGoogleSearch = studioActions.onGoogleSearch,
+            onGoogleMapsSearch = studioActions.onGoogleMapsSearch,
             onOpenSourceUrl = onOpenSourceUrl,
             onClearActionLog = onClearActionLog,
             onDismiss = onCloseTools
@@ -1051,20 +1056,20 @@ fun YunaScreen(
     if (state.showStreamingStudio) {
         YunaStreamingStudioSheet(
             state = state.streaming,
-            onStartStream = onStartStream,
-            onStopStream = onStopStream,
-            onDismiss = onCloseStreamingStudio
+            onStartStream = studioActions.onStartStream,
+            onStopStream = studioActions.onStopStream,
+            onDismiss = studioActions.onCloseStreamingStudio
         )
     }
 
     if (state.showMusicStudio) {
         YunaMusicStudioSheet(
             state = state.musicStudio,
-            onSelectGenre = onSelectMusicGenre,
-            onPlayMusic = onPlayMusic,
-            onStopMusic = onStopMusic,
-            onGenerateAiTheme = onGenerateAiMusicTheme,
-            onDismiss = onCloseMusicStudio
+            onSelectGenre = studioActions.onSelectMusicGenre,
+            onPlayMusic = studioActions.onPlayMusic,
+            onStopMusic = studioActions.onStopMusic,
+            onGenerateAiTheme = studioActions.onGenerateAiMusicTheme,
+            onDismiss = studioActions.onCloseMusicStudio
         )
     }
 
