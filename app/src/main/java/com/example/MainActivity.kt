@@ -54,6 +54,7 @@ import com.example.model.YunaSkill
 import com.example.model.YunaTouchZone
 import com.example.model.YunaUiState
 import com.example.service.CallJournalDocumentStore
+import com.example.service.DigitalAssistantHelper
 import com.example.service.FloatingYunaService
 import com.example.service.FloatingYunaStateHolder
 import com.example.service.ScreenFrameHolder
@@ -448,6 +449,15 @@ class MainActivity : ComponentActivity() {
             launchIntent.removeExtra(FloatingYunaService.EXTRA_OPEN_TOOLS)
             viewModel.setToolsSheetVisible(true)
         }
+        if (launchIntent.action == Intent.ACTION_ASSIST ||
+            launchIntent.getBooleanExtra(DigitalAssistantHelper.EXTRA_FROM_DIGITAL_ASSISTANT, false)
+        ) {
+            launchIntent.removeExtra(DigitalAssistantHelper.EXTRA_FROM_DIGITAL_ASSISTANT)
+            if (launchIntent.action == Intent.ACTION_ASSIST) {
+                launchIntent.action = Intent.ACTION_MAIN
+            }
+            viewModel.onLaunchedAsDigitalAssistant()
+        }
     }
 
     @Composable
@@ -568,7 +578,10 @@ class MainActivity : ComponentActivity() {
                 anyFilePickerLauncher.launch(arrayOf("*/*"))
             },
             onClearAttachment = viewModel::clearPendingAttachment,
-            onSaveAttachmentToKnowledge = viewModel::savePendingAttachmentToKnowledge
+            onSaveAttachmentToKnowledge = viewModel::savePendingAttachmentToKnowledge,
+            onRetryConnectorTool = viewModel::retryConnectorToolCard,
+            onAskAssistContext = viewModel::askAssistContext,
+            onDismissAssistContext = viewModel::dismissAssistContext
         ),
         settings = YunaSettingsActions(
             onOpenMoodSheet = { viewModel.setMoodSheetVisible(true) },
@@ -625,6 +638,8 @@ class MainActivity : ComponentActivity() {
             onOpenHandsMode = { viewModel.setHandsModeSheetVisible(true) },
             onCloseHandsMode = { viewModel.setHandsModeSheetVisible(false) },
             onToggleUse2dYuna = viewModel::setUse2dYuna,
+            onSelectMainTab = viewModel::selectMainTab,
+            onOpenDigitalAssistantSettings = ::openDigitalAssistantSettings,
             handsModeActions = HandsModeActions(
                 onToggleEnabled = viewModel::setHandsModeEnabled,
                 onAddAllowedPackage = viewModel::addHandsAllowedPackage,
@@ -684,6 +699,11 @@ class MainActivity : ComponentActivity() {
             onAcceptGeminiFallback = viewModel::acceptGeminiFallback,
             onDismissGeminiFallback = viewModel::dismissGeminiFallback,
             onImportOnDeviceModel = { liteRtModelLauncher.launch(arrayOf("*/*")) },
+            onDownloadCatalogModel = viewModel::downloadCatalogOnDeviceModel,
+            onCancelOnDeviceDownload = viewModel::cancelOnDeviceModelDownload,
+            onPauseOnDeviceDownload = viewModel::pauseOnDeviceModelDownload,
+            onDiscardOnDevicePartial = viewModel::discardOnDevicePartialDownload,
+            onToggleWifiOnlyDownloads = viewModel::setWifiOnlyModelDownloads,
             onLoadAndTestOnDeviceModel = viewModel::loadAndTestOnDeviceModel,
             onUnloadOnDeviceModel = viewModel::unloadOnDeviceModel,
             onDeleteOnDeviceModel = viewModel::deleteOnDeviceModel,
@@ -788,6 +808,8 @@ class MainActivity : ComponentActivity() {
             onAddMemoryRecord = viewModel::addMemoryRecord,
             onEditMemoryRecord = viewModel::editMemoryRecord,
             onDeleteMemoryRecord = viewModel::deleteMemoryRecord,
+            onExportMemoryBackup = viewModel::exportMemoryBackupJson,
+            onImportMemoryBackup = viewModel::importMemoryBackupJson,
             onOpenKnowledge = { viewModel.setKnowledgeScreenVisible(true) },
             onCloseKnowledge = { viewModel.setKnowledgeScreenVisible(false) },
             onImportKnowledgeDocument = {
@@ -808,7 +830,16 @@ class MainActivity : ComponentActivity() {
             onCloseIdeaLab = { viewModel.setIdeaLabScreenVisible(false) },
             onResearchIdeaLab = viewModel::researchIdeaLabFeature,
             onApproveIdeaLabSkill = viewModel::approveIdeaLabSkillProposal,
-            onCopyIdeaLabPrompt = ::copyAiStudioPromptToClipboard
+            onCopyIdeaLabPrompt = ::copyAiStudioPromptToClipboard,
+            onAddLifeGoal = viewModel::addLifeGoal,
+            onUpdateLifeGoalProgress = viewModel::updateLifeGoalProgress,
+            onToggleLifeGoalActive = viewModel::toggleLifeGoalActive,
+            onDeleteLifeGoal = viewModel::deleteLifeGoal,
+            onSaveInboxDraft = viewModel::saveInboxDraft,
+            onSendInboxDraft = viewModel::sendInboxDraft,
+            onDeleteInboxDraft = viewModel::deleteInboxDraft,
+            onInstallMultiAgentSkill = viewModel::installBuiltInMultiAgentSkill,
+            onInstallCreatorSkills = viewModel::installBuiltInCreatorSkills
         ),
         studio = YunaStudioActions(
             onOpenMorningBriefing = { viewModel.setMorningBriefingVisible(true) },
@@ -889,7 +920,17 @@ class MainActivity : ComponentActivity() {
             onDeleteConnector = viewModel::deleteConnector,
             onToggleIncludeWebConnectors = viewModel::setIncludeWebConnectorsInSearch,
             onApproveConnectorCall = viewModel::approvePendingConnectorCall,
-            onDenyConnectorCall = viewModel::denyPendingConnectorCall
+            onDenyConnectorCall = viewModel::denyPendingConnectorCall,
+            onOpenConnectorDiagnostics = { viewModel.setConnectorDiagnosticsScreenVisible(true) },
+            onCloseConnectorDiagnostics = { viewModel.setConnectorDiagnosticsScreenVisible(false) },
+            onRunConnectorDiagnostic = viewModel::runConnectorDiagnostic,
+            onRunAllConnectorDiagnostics = viewModel::runAllConnectorDiagnostics,
+            onOpenMultiAgentSheet = { viewModel.setMultiAgentSheetVisible(true) },
+            onCloseMultiAgentSheet = { viewModel.setMultiAgentSheetVisible(false) },
+            onLaunchMultiAgentSwarm = viewModel::launchMultiAgentSwarm,
+            onCancelMultiAgentSwarm = viewModel::cancelMultiAgentSwarm,
+            onUpdateAegisConfig = viewModel::updateAegisConfig,
+            onRunAegisSelfCheck = viewModel::runAegisSelfCheck
         )
     )
 
@@ -1217,6 +1258,14 @@ class MainActivity : ComponentActivity() {
             )
         }
         viewModel.refreshCallAssistantPermissions()
+        viewModel.refreshDefaultAssistantStatus()
+    }
+
+    private fun openDigitalAssistantSettings() {
+        val opened = DigitalAssistantHelper.launchAssistantSettings(this)
+        if (!opened) {
+            viewModel.showSnack("Open Settings → Apps → Default apps → Digital assistant app and choose Yuna.")
+        }
     }
 
     private fun requestCallScreeningRole() {

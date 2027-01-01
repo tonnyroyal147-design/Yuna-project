@@ -123,7 +123,15 @@ data class OnDeviceModelState(
     val filePath: String = "",
     val fileSizeBytes: Long = 0L,
     val freeStorageBytes: Long = 0L,
+    val storageLocationPath: String = "",
+    val deviceRamGb: Int = 0,
+    val wifiOnlyDownloads: Boolean = true,
+    val partialBytesByFileName: Map<String, Long> = emptyMap(),
     val isCopying: Boolean = false,
+    val isDownloading: Boolean = false,
+    val activeDownloadModelId: String? = null,
+    val downloadBytesReceived: Long = 0L,
+    val downloadBytesTotal: Long = 0L,
     val copyProgress: Float = 0f,
     val isLoading: Boolean = false,
     val isLoaded: Boolean = false,
@@ -132,6 +140,9 @@ data class OnDeviceModelState(
 ) {
     val hasModel: Boolean
         get() = filePath.isNotBlank() && fileSizeBytes > 0L
+
+    val isBusyTransfer: Boolean
+        get() = isCopying || isDownloading
 }
 
 data class PendingOnlineSendPrompt(

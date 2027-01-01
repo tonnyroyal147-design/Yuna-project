@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.MeetingRoom
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.PanTool
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.ViewInAr
@@ -55,6 +56,7 @@ import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Widgets
@@ -198,15 +200,14 @@ fun YunaSettingsSheet(
     onForgetMe: () -> Unit,
     onOpenMemory: () -> Unit = {},
     onOpenHandsMode: () -> Unit = {},
+    onOpenConnectorDiagnostics: () -> Unit = {},
+    onOpenDigitalAssistantSettings: () -> Unit = {},
+    onOpenMultiAgentSheet: () -> Unit = {},
     onToggleUse2dYuna: (Boolean) -> Unit = {},
     updateActions: YunaUpdateActions = YunaUpdateActions(),
     initialPage: SettingsPage = SettingsPage.HOME
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var nameInput by remember(state.memory.userName) { mutableStateOf(state.memory.userName) }
-    var prefsInput by remember(state.memory.preferences) { mutableStateOf(state.memory.preferences) }
-    var confirmForget by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
     var page by remember { mutableStateOf(initialPage) }
     val pageScroll = remember(page) { ScrollState(0) }
 
@@ -218,17 +219,127 @@ fun YunaSettingsSheet(
     ) {
         BackHandler(enabled = page != SettingsPage.HOME) { page = SettingsPage.HOME }
         Column(
-            verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(pageScroll)
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp)
         ) {
+            YunaSettingsHubContent(
+                state = state,
+                page = page,
+                onPageChange = { page = it },
+                embeddedInTab = false,
+                onDismiss = onDismiss,
+                onSelectOutfit = onSelectOutfit,
+                onSelectRoom = onSelectRoom,
+                onVoiceCutenessChange = onVoiceCutenessChange,
+                onPreviewVoice = onPreviewVoice,
+                onPickSyncFolder = onPickSyncFolder,
+                onSyncNow = onSyncNow,
+                onRestoreFromFolder = onRestoreFromFolder,
+                onDisconnectSyncFolder = onDisconnectSyncFolder,
+                onSaveMemory = onSaveMemory,
+                onToggleDarkMode = onToggleDarkMode,
+                onToggleAutoWalk = onToggleAutoWalk,
+                onToggleDanceToMusic = onToggleDanceToMusic,
+                onToggleChibiMode = onToggleChibiMode,
+                onToggleNightGlow = onToggleNightGlow,
+                onTogglePillow = onTogglePillow,
+                onToggleChattyMode = onToggleChattyMode,
+                onSelectAccessory = onSelectAccessory,
+                onToggleVoiceReplies = onToggleVoiceReplies,
+                onAddWidgetClick = onAddWidgetClick,
+                onOpenAiModels = onOpenAiModels,
+                onOpenVoice = onOpenVoice,
+                onOpenCallAssistant = onOpenCallAssistant,
+                onOpenAppSettings = onOpenAppSettings,
+                onToggleFloatingOverlay = onToggleFloatingOverlay,
+                onOverlaySizeChange = onOverlaySizeChange,
+                onOverlayOpacityChange = onOverlayOpacityChange,
+                onBubbleDurationChange = onBubbleDurationChange,
+                onBubbleOpacityChange = onBubbleOpacityChange,
+                onToggleBallPinnedShortcut = onToggleBallPinnedShortcut,
+                onCalmModeChange = onCalmModeChange,
+                onClimbObjectsChange = onClimbObjectsChange,
+                onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+                onClearChat = onClearChat,
+                onForgetMe = onForgetMe,
+                onOpenMemory = onOpenMemory,
+                onOpenHandsMode = onOpenHandsMode,
+                onOpenConnectorDiagnostics = onOpenConnectorDiagnostics,
+                onOpenDigitalAssistantSettings = onOpenDigitalAssistantSettings,
+                onOpenMultiAgentSheet = onOpenMultiAgentSheet,
+                onToggleUse2dYuna = onToggleUse2dYuna,
+                updateActions = updateActions
+            )
+        }
+    }
+}
+
+@Composable
+fun YunaSettingsHubContent(
+    state: YunaUiState,
+    page: SettingsPage,
+    onPageChange: (SettingsPage) -> Unit,
+    embeddedInTab: Boolean = false,
+    onDismiss: () -> Unit = {},
+    onSelectOutfit: (YunaOutfit) -> Unit,
+    onSelectRoom: (YunaRoom) -> Unit,
+    onVoiceCutenessChange: (Float) -> Unit,
+    onPreviewVoice: (YunaExpression) -> Unit,
+    onPickSyncFolder: () -> Unit,
+    onSyncNow: () -> Unit,
+    onRestoreFromFolder: () -> Unit,
+    onDisconnectSyncFolder: () -> Unit,
+    onSaveMemory: (String, String) -> Unit,
+    onToggleDarkMode: (Boolean) -> Unit,
+    onToggleAutoWalk: (Boolean) -> Unit,
+    onToggleDanceToMusic: (Boolean) -> Unit = {},
+    onToggleChibiMode: (Boolean) -> Unit = {},
+    onToggleNightGlow: (Boolean) -> Unit = {},
+    onTogglePillow: (Boolean) -> Unit = {},
+    onToggleChattyMode: (Boolean) -> Unit = {},
+    onSelectAccessory: (YunaAccessory) -> Unit = {},
+    onToggleVoiceReplies: (Boolean) -> Unit,
+    onAddWidgetClick: () -> Unit,
+    onOpenAiModels: () -> Unit = {},
+    onOpenVoice: () -> Unit = {},
+    onOpenCallAssistant: () -> Unit = {},
+    onOpenAppSettings: () -> Unit = {},
+    onToggleFloatingOverlay: () -> Unit = {},
+    onOverlaySizeChange: (Float) -> Unit = {},
+    onOverlayOpacityChange: (Float) -> Unit = {},
+    onBubbleDurationChange: (Int) -> Unit = {},
+    onBubbleOpacityChange: (Float) -> Unit = {},
+    onToggleBallPinnedShortcut: (String) -> Unit = {},
+    onCalmModeChange: (Boolean) -> Unit = {},
+    onClimbObjectsChange: (Boolean) -> Unit = {},
+    onOpenAccessibilitySettings: () -> Unit = {},
+    onClearChat: () -> Unit,
+    onForgetMe: () -> Unit,
+    onOpenMemory: () -> Unit = {},
+    onOpenHandsMode: () -> Unit = {},
+    onOpenConnectorDiagnostics: () -> Unit = {},
+    onOpenDigitalAssistantSettings: () -> Unit = {},
+    onOpenMultiAgentSheet: () -> Unit = {},
+    onToggleUse2dYuna: (Boolean) -> Unit = {},
+    updateActions: YunaUpdateActions = YunaUpdateActions(),
+    modifier: Modifier = Modifier
+) {
+    var nameInput by remember(state.memory.userName) { mutableStateOf(state.memory.userName) }
+    var confirmForget by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        if (!embeddedInTab || page != SettingsPage.HOME) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (page != SettingsPage.HOME) {
                     IconButton(
-                        onClick = { page = SettingsPage.HOME },
+                        onClick = { onPageChange(SettingsPage.HOME) },
                         modifier = Modifier.testTag("settings_back_button")
                     ) {
                         Icon(
@@ -243,17 +354,18 @@ fun YunaSettingsSheet(
                     color = MaterialTheme.colorScheme.onSurface
                 )
             }
+        }
 
-            if (page == SettingsPage.HOME || page == SettingsPage.ACCOUNT) {
-                // Companion Header Card (Claude-style Profile header)
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { page = SettingsPage.ACCOUNT }
-                ) {
+        if ((!embeddedInTab && page == SettingsPage.HOME) || page == SettingsPage.ACCOUNT) {
+            // Companion Header Card (Claude-style Profile header)
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onPageChange(SettingsPage.ACCOUNT) }
+            ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -343,15 +455,17 @@ fun YunaSettingsSheet(
                                         .clickable {
                                             searchQuery = ""
                                             when (entry.target) {
-                                                SettingsShortcutTarget.PAGE_ACCOUNT -> page = SettingsPage.ACCOUNT
-                                                SettingsShortcutTarget.PAGE_APPEARANCE -> page = SettingsPage.APPEARANCE
-                                                SettingsShortcutTarget.PAGE_YUNA -> page = SettingsPage.YUNA
-                                                SettingsShortcutTarget.PAGE_CAPABILITIES -> page = SettingsPage.CAPABILITIES
-                                                SettingsShortcutTarget.PAGE_FLOATING -> page = SettingsPage.FLOATING
-                                                SettingsShortcutTarget.PAGE_SYNC -> page = SettingsPage.SYNC
-                                                SettingsShortcutTarget.PAGE_APP -> page = SettingsPage.APP
+                                                SettingsShortcutTarget.PAGE_ACCOUNT -> onPageChange(SettingsPage.ACCOUNT)
+                                                SettingsShortcutTarget.PAGE_APPEARANCE -> onPageChange(SettingsPage.APPEARANCE)
+                                                SettingsShortcutTarget.PAGE_YUNA -> onPageChange(SettingsPage.YUNA)
+                                                SettingsShortcutTarget.PAGE_CAPABILITIES -> onPageChange(SettingsPage.CAPABILITIES)
+                                                SettingsShortcutTarget.PAGE_FLOATING -> onPageChange(SettingsPage.FLOATING)
+                                                SettingsShortcutTarget.PAGE_SYNC -> onPageChange(SettingsPage.SYNC)
+                                                SettingsShortcutTarget.PAGE_APP -> onPageChange(SettingsPage.APP)
                                                 SettingsShortcutTarget.OPEN_VOICE -> onOpenVoice()
                                                 SettingsShortcutTarget.OPEN_MEMORY -> onOpenMemory()
+                                                SettingsShortcutTarget.OPEN_CONNECTOR_DIAGNOSTICS -> onOpenConnectorDiagnostics()
+                                                SettingsShortcutTarget.OPEN_MULTI_AGENT_AEGIS -> onOpenMultiAgentSheet()
                                             }
                                         }
                                         .padding(horizontal = 16.dp, vertical = 14.dp)
@@ -380,11 +494,11 @@ fun YunaSettingsSheet(
                 } else {
                     SettingsGroupHeader("Personalize")
                     SettingsMenuCard {
-                        SettingsMenuRow(Icons.Rounded.Person, "Account", "settings_page_account") { page = SettingsPage.ACCOUNT }
+                        SettingsMenuRow(Icons.Rounded.Person, "Account", "settings_page_account") { onPageChange(SettingsPage.ACCOUNT) }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-                        SettingsMenuRow(Icons.Rounded.Palette, "Appearance", "settings_page_appearance") { page = SettingsPage.APPEARANCE }
+                        SettingsMenuRow(Icons.Rounded.Palette, "Appearance", "settings_page_appearance") { onPageChange(SettingsPage.APPEARANCE) }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-                        SettingsMenuRow(Icons.Rounded.Favorite, "Your Yuna", "settings_page_yuna") { page = SettingsPage.YUNA }
+                        SettingsMenuRow(Icons.Rounded.Favorite, "Your Yuna", "settings_page_yuna") { onPageChange(SettingsPage.YUNA) }
                     }
                     SettingsGroupHeader("Voice & Memory")
                     SettingsMenuCard {
@@ -394,13 +508,20 @@ fun YunaSettingsSheet(
                     }
                     SettingsGroupHeader("Tools & System")
                     SettingsMenuCard {
-                        SettingsMenuRow(Icons.Rounded.Tune, "Capabilities", "settings_page_capabilities") { page = SettingsPage.CAPABILITIES }
+                        SettingsMenuRow(Icons.Rounded.Tune, "Capabilities", "settings_page_capabilities") { onPageChange(SettingsPage.CAPABILITIES) }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-                        SettingsMenuRow(Icons.Rounded.Widgets, "Floating ball", "settings_page_floating") { page = SettingsPage.FLOATING }
+                        SettingsMenuRow(
+                            Icons.Rounded.NetworkCheck,
+                            "MCP & Connector Diagnostics",
+                            "settings_open_connector_diagnostics",
+                            onOpenConnectorDiagnostics
+                        )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-                        SettingsMenuRow(Icons.Rounded.Refresh, "Sync and data", "settings_page_sync") { page = SettingsPage.SYNC }
+                        SettingsMenuRow(Icons.Rounded.Widgets, "Floating ball", "settings_page_floating") { onPageChange(SettingsPage.FLOATING) }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-                        SettingsMenuRow(Icons.Rounded.AutoAwesome, "App and updates", "settings_page_app") { page = SettingsPage.APP }
+                        SettingsMenuRow(Icons.Rounded.Refresh, "Sync and data", "settings_page_sync") { onPageChange(SettingsPage.SYNC) }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                        SettingsMenuRow(Icons.Rounded.AutoAwesome, "App and updates", "settings_page_app") { onPageChange(SettingsPage.APP) }
                     }
                 }
             }
@@ -812,6 +933,190 @@ fun YunaSettingsSheet(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+
+                        // MCP & Connector Diagnostics entry point
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onOpenConnectorDiagnostics)
+                                .padding(horizontal = 16.dp, vertical = 14.dp)
+                                .testTag("cap_open_connector_diagnostics")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f))
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.NetworkCheck,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.connector_diag_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                val activeCount = state.connectors.count { it.isEnabled }
+                                val lastTested = state.connectorDiagnostics.values.maxByOrNull { it.testedAtMs }
+                                val diagSubtitle = if (lastTested != null) {
+                                    "${lastTested.connectorName}: ${lastTested.totalLatencyMs} ms • $activeCount active"
+                                } else {
+                                    "$activeCount active • Verify endpoints, payloads & latency"
+                                }
+                                Text(
+                                    text = diagSubtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+
+                        // Default Digital Assistant entry point
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onOpenDigitalAssistantSettings)
+                                .padding(horizontal = 16.dp, vertical = 14.dp)
+                                .testTag("cap_open_digital_assistant")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (state.isDefaultAssistant) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHighest
+                                        }
+                                    )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = if (state.isDefaultAssistant) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.digital_assistant_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = stringResource(
+                                        if (state.isDefaultAssistant) {
+                                            R.string.digital_assistant_active
+                                        } else {
+                                            R.string.digital_assistant_inactive
+                                        }
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (state.isDefaultAssistant) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+
+                        // Aegis AI Firewall & Multi-Agent Swarm Hub
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onOpenMultiAgentSheet)
+                                .padding(horizontal = 16.dp, vertical = 14.dp)
+                                .testTag("cap_open_multi_agent_aegis")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Shield,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.swarm_aegis_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (state.aegis.firewallEnabled) {
+                                        "Firewall active · ${state.aegis.threatsBlockedCount} blocked"
+                                    } else {
+                                        stringResource(R.string.swarm_aegis_subtitle)
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
@@ -875,7 +1180,6 @@ fun YunaSettingsSheet(
                 )
             }
         }
-    }
 
     if (confirmForget) {
         AlertDialog(

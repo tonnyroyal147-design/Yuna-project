@@ -24,7 +24,9 @@ enum class ActionLogCategory(val label: String) {
     IDEA_LAB("Idea Lab"),
     CONNECTOR("Connector"),
     STREAMING("Streaming"),
-    MUSIC("Music")
+    MUSIC("Music"),
+    AEGIS("Aegis"),
+    SWARM("Swarm")
 }
 
 data class ActionLogEntry(

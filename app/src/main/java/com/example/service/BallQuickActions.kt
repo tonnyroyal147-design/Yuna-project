@@ -53,6 +53,12 @@ enum class BallPinnedShortcut(
         label = "Avatar Mask",
         shortLabel = "Avatar",
         description = "Hide your face with a voice-synced character avatar on calls & streams."
+    ),
+    HANDS_MODE(
+        id = "hands_mode",
+        label = "Hands / Skydive",
+        shortLabel = "Hands",
+        description = "Control screen & execute tasks in Hands mode (Skydive GPT style)."
     );
 
     companion object {
@@ -125,7 +131,8 @@ enum class ResolvedBallActionKind {
     LOOK_SCREEN,
     OPEN_CALL_JOURNAL,
     OPEN_TOOLS,
-    TOGGLE_AVATAR_MASK
+    TOGGLE_AVATAR_MASK,
+    TRIGGER_HANDS_MODE
 }
 
 data class ResolvedBallAction(
@@ -323,6 +330,16 @@ object PinnedBallActionResolver {
                         label = if (isAvatarMaskActive) "Mask Off" else "Avatar Mask",
                         subtitle = if (isAvatarMaskActive) "Active" else "Hide Face",
                         kind = ResolvedBallActionKind.TOGGLE_AVATAR_MASK
+                    )
+                }
+                BallPinnedShortcut.HANDS_MODE -> {
+                    ResolvedBallAction(
+                        id = "pinned_hands_mode",
+                        shortcutId = shortcut.id,
+                        label = "Hands Mode",
+                        subtitle = "Skydive",
+                        kind = ResolvedBallActionKind.TRIGGER_HANDS_MODE,
+                        commandText = "Hands: "
                     )
                 }
             }

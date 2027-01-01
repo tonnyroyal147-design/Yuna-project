@@ -11,9 +11,14 @@ import com.example.model.AvatarMaskPersona
 import com.example.model.CallAssistantMode
 import com.example.model.CallPlatform
 import com.example.model.CallerPersonProfile
+import com.example.model.ConnectorToolCardData
 import com.example.model.BreakActivity
 import com.example.model.DailyMood
 import com.example.model.FocusPhase
+import com.example.model.InboxDraftChannel
+import com.example.model.InboxDraftItem
+import com.example.model.LifeGoalArea
+import com.example.model.MainTab
 import com.example.model.MusicGenre
 import com.example.model.OutreachEmailDraft
 import com.example.model.OutreachLead
@@ -31,6 +36,8 @@ import com.example.model.YunaMode
 import com.example.model.YunaMotion
 import com.example.model.YunaOutfit
 import com.example.model.YunaRoom
+import com.example.model.AegisConfig
+import com.example.model.AgentRole
 import com.example.model.YunaSkill
 import com.example.model.YunaTouchZone
 import com.example.ui.components.HandsModeActions
@@ -113,7 +120,10 @@ data class YunaChatActions(
     val onPickPhoto: () -> Unit = {},
     val onPickAnyFile: () -> Unit = {},
     val onClearAttachment: () -> Unit = {},
-    val onSaveAttachmentToKnowledge: () -> Unit = {}
+    val onSaveAttachmentToKnowledge: () -> Unit = {},
+    val onRetryConnectorTool: (ConnectorToolCardData) -> Unit = {},
+    val onAskAssistContext: (String) -> Unit = {},
+    val onDismissAssistContext: () -> Unit = {}
 )
 
 @Immutable
@@ -172,6 +182,8 @@ data class YunaSettingsActions(
     val onOpenHandsMode: () -> Unit = {},
     val onCloseHandsMode: () -> Unit = {},
     val onToggleUse2dYuna: (Boolean) -> Unit = {},
+    val onSelectMainTab: (MainTab) -> Unit = {},
+    val onOpenDigitalAssistantSettings: () -> Unit = {},
     val handsModeActions: HandsModeActions = HandsModeActions(),
     val updateActions: YunaUpdateActions = YunaUpdateActions()
 )
@@ -211,6 +223,11 @@ data class YunaAiActions(
     val onAcceptGeminiFallback: () -> Unit = {},
     val onDismissGeminiFallback: () -> Unit = {},
     val onImportOnDeviceModel: () -> Unit = {},
+    val onDownloadCatalogModel: (String, String?) -> Unit = { _, _ -> },
+    val onCancelOnDeviceDownload: () -> Unit = {},
+    val onPauseOnDeviceDownload: () -> Unit = onCancelOnDeviceDownload,
+    val onDiscardOnDevicePartial: (String) -> Unit = {},
+    val onToggleWifiOnlyDownloads: (Boolean) -> Unit = {},
     val onLoadAndTestOnDeviceModel: () -> Unit = {},
     val onUnloadOnDeviceModel: () -> Unit = {},
     val onDeleteOnDeviceModel: () -> Unit = {},
@@ -271,6 +288,8 @@ data class YunaLibraryActions(
     val onAddMemoryRecord: (String, String) -> Unit = { _, _ -> },
     val onEditMemoryRecord: (String, String, String) -> Unit = { _, _, _ -> },
     val onDeleteMemoryRecord: (String) -> Unit = {},
+    val onExportMemoryBackup: () -> String = { "[]" },
+    val onImportMemoryBackup: (String) -> Int = { 0 },
     val onOpenKnowledge: () -> Unit = {},
     val onCloseKnowledge: () -> Unit = {},
     val onImportKnowledgeDocument: () -> Unit = {},
@@ -289,7 +308,16 @@ data class YunaLibraryActions(
     val onCloseIdeaLab: () -> Unit = {},
     val onResearchIdeaLab: (String) -> Unit = {},
     val onApproveIdeaLabSkill: (YunaSkill) -> Unit = {},
-    val onCopyIdeaLabPrompt: (String) -> Unit = {}
+    val onCopyIdeaLabPrompt: (String) -> Unit = {},
+    val onAddLifeGoal: (String, LifeGoalArea, String) -> Unit = { _, _, _ -> },
+    val onUpdateLifeGoalProgress: (String, Int) -> Unit = { _, _ -> },
+    val onToggleLifeGoalActive: (String, Boolean) -> Unit = { _, _ -> },
+    val onDeleteLifeGoal: (String) -> Unit = {},
+    val onSaveInboxDraft: (InboxDraftChannel, String, String, String, String) -> Unit = { _, _, _, _, _ -> },
+    val onSendInboxDraft: (InboxDraftItem) -> Unit = {},
+    val onDeleteInboxDraft: (String) -> Unit = {},
+    val onInstallMultiAgentSkill: () -> Unit = {},
+    val onInstallCreatorSkills: () -> Unit = {}
 )
 
 @Immutable
@@ -374,7 +402,17 @@ data class YunaToolsActions(
     val onDeleteConnector: (String) -> Unit = {},
     val onToggleIncludeWebConnectors: (Boolean) -> Unit = {},
     val onApproveConnectorCall: () -> Unit = {},
-    val onDenyConnectorCall: () -> Unit = {}
+    val onDenyConnectorCall: () -> Unit = {},
+    val onOpenConnectorDiagnostics: () -> Unit = {},
+    val onCloseConnectorDiagnostics: () -> Unit = {},
+    val onRunConnectorDiagnostic: (String, String?, String) -> Unit = { _, _, _ -> },
+    val onRunAllConnectorDiagnostics: () -> Unit = {},
+    val onOpenMultiAgentSheet: () -> Unit = {},
+    val onCloseMultiAgentSheet: () -> Unit = {},
+    val onLaunchMultiAgentSwarm: (String, Set<AgentRole>) -> Unit = { _, _ -> },
+    val onCancelMultiAgentSwarm: () -> Unit = {},
+    val onUpdateAegisConfig: ((AegisConfig) -> AegisConfig) -> Unit = {},
+    val onRunAegisSelfCheck: () -> Unit = {}
 )
 
 @Immutable

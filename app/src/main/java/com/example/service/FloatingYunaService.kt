@@ -1147,7 +1147,7 @@ class FloatingYunaService : Service() {
         safeUpdateLayout(av, lp)
     }
 
-    private fun showChatInputBar() {
+    private fun showChatInputBar(initialText: String = "") {
         wakeBallFromIdle(animate = false)
         cancelBallIdleTuck()
         removeMenuView()
@@ -1176,7 +1176,8 @@ class FloatingYunaService : Service() {
             onPinnedActionClick = { action ->
                 removeChatBarView()
                 executeResolvedBallAction(action)
-            }
+            },
+            initialText = initialText
         )
         val overlay = FloatingChatOverlayContainer(
             context = this,
@@ -1326,6 +1327,22 @@ class FloatingYunaService : Service() {
                         } else {
                             showSpeechBubble("Opening screen capture prompt…", autoDismiss = true)
                             openMainApp(openVoice = false, requestReadScreen = true)
+                        }
+                    }
+                )
+            )
+            val isHandsRunning = HandsModeStateHolder.state.value.isActiveTask
+            add(
+                RadialMenuAction(
+                    id = "hands",
+                    label = if (isHandsRunning) "Hands Stop" else "Hands",
+                    iconRes = android.R.drawable.ic_menu_directions,
+                    accentColor = if (isHandsRunning) Color.argb(245, 235, 64, 52) else Color.argb(245, 235, 140, 36),
+                    onClick = {
+                        if (isHandsRunning) {
+                            HandsModeStateHolder.requestStop()
+                        } else {
+                            showChatInputBar(initialText = "Hands: ")
                         }
                     }
                 )
@@ -1707,6 +1724,13 @@ class FloatingYunaService : Service() {
             }
             ResolvedBallActionKind.TOGGLE_AVATAR_MASK -> {
                 toggleAvatarMaskFromQuickBall()
+            }
+            ResolvedBallActionKind.TRIGGER_HANDS_MODE -> {
+                if (HandsModeStateHolder.state.value.isActiveTask) {
+                    HandsModeStateHolder.requestStop()
+                } else {
+                    showChatInputBar(initialText = action.commandText.ifBlank { "Hands: " })
+                }
             }
         }
     }

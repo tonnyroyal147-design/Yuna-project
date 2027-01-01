@@ -119,6 +119,43 @@ data class ConnectorCallResult(
     val isError: Boolean = false
 )
 
+enum class DiagnosticStepStatus {
+    PASS,
+    WARN,
+    FAIL,
+    SKIPPED
+}
+
+data class ConnectorDiagnosticStep(
+    val name: String,
+    val detail: String,
+    val latencyMs: Long,
+    val httpStatus: Int? = null,
+    val status: DiagnosticStepStatus
+)
+
+data class ConnectorDiagnosticReport(
+    val connectorId: String,
+    val connectorName: String,
+    val connectorKind: ConnectorKind,
+    val endpointHost: String,
+    val testedAtMs: Long,
+    val totalLatencyMs: Long,
+    val initLatencyMs: Long? = null,
+    val listLatencyMs: Long? = null,
+    val callLatencyMs: Long? = null,
+    val httpStatus: Int? = null,
+    val negotiatedProtocol: String = "",
+    val sessionIdPresent: Boolean = false,
+    val discoveredToolCount: Int = 0,
+    val discoveredTools: List<ConnectorToolSchema> = emptyList(),
+    val requestPayloadPreview: String = "",
+    val responsePayloadPreview: String = "",
+    val steps: List<ConnectorDiagnosticStep> = emptyList(),
+    val success: Boolean,
+    val summary: String
+)
+
 object ConnectorSecurity {
 
     private val BLOCKED_HOST_NAMES = setOf(

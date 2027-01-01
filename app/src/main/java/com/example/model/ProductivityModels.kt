@@ -154,3 +154,45 @@ object MorningBriefingFormatter {
         return sb.toString()
     }
 }
+
+enum class LifeGoalArea(val id: String, val label: String) {
+    CAREER("career", "Career & Work"),
+    LEARNING("learning", "Learning"),
+    HEALTH("health", "Health & Energy"),
+    CREATIVE("creative", "Creative"),
+    FINANCE("finance", "Finance"),
+    PERSONAL("personal", "Personal");
+
+    companion object {
+        fun fromId(id: String?): LifeGoalArea =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: PERSONAL
+    }
+}
+
+data class LifeGoal(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String,
+    val area: LifeGoalArea = LifeGoalArea.PERSONAL,
+    val nextStep: String = "",
+    val progressPercent: Int = 0,
+    val isActive: Boolean = true,
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
+enum class InboxDraftChannel(val id: String, val label: String) {
+    SMS("sms", "SMS"),
+    EMAIL("email", "Email"),
+    CALL("call", "Call Note")
+}
+
+data class InboxDraftItem(
+    val id: String = UUID.randomUUID().toString(),
+    val channel: InboxDraftChannel = InboxDraftChannel.SMS,
+    val recipient: String,
+    val recipientHandle: String = "",
+    val subject: String = "",
+    val body: String = "",
+    val createdAtMs: Long = System.currentTimeMillis(),
+    val isSentOpened: Boolean = false
+)
+

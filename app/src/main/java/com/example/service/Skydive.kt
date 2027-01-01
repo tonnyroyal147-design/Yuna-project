@@ -46,7 +46,7 @@ object Skydive {
         RegexOption.IGNORE_CASE
     )
     private val direct = Regex(
-        "^(?:(?:hey )?yuna[, ]+)?(?:sky ?dive[:,]?|do:)\\s*(.{3,})$",
+        "^(?:(?:hey )?yuna[, ]+)?(?:please )?(?:(?:can|could) you )?(?:(?:use |trigger |start )?(?:hands?|hand)\\s*mode(?:\\s+to|\\s*:)?|(?:hands?|hand):|sky ?dive(?:\\s*gpt)?(?:\\s*:)?|do(?:\\s+in\\s+hands?\\s+mode)?:|learn\\s+(?:from\\s+video|from\\s+screen|from\\s+tutorial)\\s+(?:and\\s+)?(?:do|edit|produce|create|start)?\\s*[:,-]?)\\s*(.{2,})$",
         RegexOption.IGNORE_CASE
     )
 
@@ -64,11 +64,15 @@ object Skydive {
         }
 
         val opening = openThen.find(text)
-        val goal = if (opening != null) text else direct.find(text)?.groupValues?.get(1) ?: return null
+        val goal = if (opening != null) text else direct.find(text)?.groupValues?.get(1)?.trim() ?: return null
 
         if (isLocked) return "Unlock your phone first, then ask me again."
         if (!HandsModeStateHolder.state.value.enabled) {
-            return "Turn on Hands mode once in my menu, then just ask me again."
+            if (YunaHandsAccessibilityService.instance != null) {
+                HandsModeStateHolder.update { it.copy(enabled = true) }
+            } else {
+                return "Turn on Yuna Hands in your phone's Accessibility settings first, then ask me again."
+            }
         }
         if (YunaHandsAccessibilityService.instance == null) {
             return "Turn on Yuna Hands in your phone's Accessibility settings, then ask me again."

@@ -104,6 +104,11 @@ fun YunaAiModelsScreen(
     onLoadModels: (AiProvider, String?) -> Unit,
     onTestConnection: (AiProvider, String?) -> Unit,
     onImportOnDeviceModel: () -> Unit = {},
+    onDownloadCatalogModel: (String, String?) -> Unit = { _, _ -> },
+    onCancelOnDeviceDownload: () -> Unit = {},
+    onPauseOnDeviceDownload: () -> Unit = onCancelOnDeviceDownload,
+    onDiscardOnDevicePartial: (String) -> Unit = {},
+    onToggleWifiOnlyDownloads: (Boolean) -> Unit = {},
     onLoadAndTestOnDeviceModel: () -> Unit = {},
     onUnloadOnDeviceModel: () -> Unit = {},
     onDeleteOnDeviceModel: () -> Unit = {},
@@ -313,6 +318,14 @@ fun YunaAiModelsScreen(
                         onLoadAndTest = onLoadAndTestOnDeviceModel,
                         onUnload = onUnloadOnDeviceModel,
                         onDelete = onDeleteOnDeviceModel
+                    )
+                    YunaOnDeviceCatalogCard(
+                        onDevice = aiModels.onDevice,
+                        onInstallModel = onDownloadCatalogModel,
+                        onPauseDownload = onPauseOnDeviceDownload,
+                        onDiscardPartialDownload = onDiscardOnDevicePartial,
+                        onToggleWifiOnlyDownloads = onToggleWifiOnlyDownloads,
+                        onCancelDownload = onCancelOnDeviceDownload
                     )
                 } else {
                 Surface(
@@ -952,7 +965,7 @@ private fun OnDeviceProviderCard(
     onUnload: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val isBusy = onDevice.isCopying || onDevice.isLoading
+    val isBusy = onDevice.isCopying || onDevice.isDownloading || onDevice.isLoading
 
     Surface(
         shape = RoundedCornerShape(22.dp),
@@ -1099,23 +1112,23 @@ private fun OnDeviceProviderCard(
                 }
             }
 
-            // Copy / Load progress
+            // Copy / Download / Load progress
             if (isBusy) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val label = if (onDevice.isCopying) {
-                        onDevice.statusMessage ?: stringResource(
+                    val label = when {
+                        onDevice.isCopying -> onDevice.statusMessage ?: stringResource(
                             R.string.ai_ondevice_copying,
                             (onDevice.copyProgress * 100).toInt().coerceIn(0, 100)
                         )
-                    } else {
-                        onDevice.statusMessage ?: stringResource(R.string.ai_ondevice_loading)
+                        onDevice.isDownloading -> onDevice.statusMessage ?: "Downloading model… ${(onDevice.copyProgress * 100).toInt().coerceIn(0, 100)}%"
+                        else -> onDevice.statusMessage ?: stringResource(R.string.ai_ondevice_loading)
                     }
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
-                    if (onDevice.isCopying && onDevice.copyProgress > 0f) {
+                    if ((onDevice.isCopying || onDevice.isDownloading) && onDevice.copyProgress > 0f) {
                         LinearProgressIndicator(
                             progress = { onDevice.copyProgress.coerceIn(0f, 1f) },
                             modifier = Modifier

@@ -1,9 +1,15 @@
 package com.example.ui.components
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,6 +19,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,10 +28,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -50,11 +60,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.model.MemoryRecord
 
@@ -83,22 +95,39 @@ fun YunaMemoryScreen(
     onAddMemory: (text: String, category: String) -> Unit,
     onEditMemory: (id: String, newText: String, newCategory: String) -> Unit,
     onDeleteMemory: (id: String) -> Unit,
+    onExportBackupJson: () -> String = { "[]" },
+    onImportBackupJson: (String) -> Int = { 0 },
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val context = LocalContext.current
     var searchQuery by remember { mutableStateOf("") }
+    var selectedBucket by remember { mutableStateOf("All") }
     var quickNote by remember { mutableStateOf("") }
     var showAddDialog by remember { mutableStateOf(false) }
+    var showBackupDialog by remember { mutableStateOf(false) }
     var editingRecord by remember { mutableStateOf<MemoryRecord?>(null) }
     var pendingDelete by remember { mutableStateOf<MemoryRecord?>(null) }
 
-    val filtered = remember(records, searchQuery) {
+    val bucketCounts = remember(records) {
+        val counts = mutableMapOf("All" to records.size, "Profile" to 0, "Topics" to 0, "Areas" to 0)
+        records.forEach { rec ->
+            val b = classifyMemoryBucket(rec.category)
+            counts[b] = (counts[b] ?: 0) + 1
+        }
+        counts
+    }
+
+    val filtered = remember(records, searchQuery, selectedBucket) {
         val q = searchQuery.trim().lowercase()
-        if (q.isBlank()) records
-        else records.filter {
-            it.text.lowercase().contains(q) ||
-                it.source.lowercase().contains(q) ||
-                it.category.lowercase().contains(q)
+        records.filter { rec ->
+            val bucketMatches = selectedBucket == "All" ||
+                classifyMemoryBucket(rec.category).equals(selectedBucket, ignoreCase = true)
+            val queryMatches = q.isBlank() ||
+                rec.text.lowercase().contains(q) ||
+                rec.source.lowercase().contains(q) ||
+                rec.category.lowercase().contains(q)
+            bucketMatches && queryMatches
         }
     }
 
@@ -141,6 +170,17 @@ fun YunaMemoryScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                IconButton(
+                    onClick = { showBackupDialog = true },
+                    modifier = Modifier.testTag("memory_backup_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Backup,
+                        contentDescription = "Backup or restore memory",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.width(2.dp))
                 FilledTonalButton(
                     onClick = { showAddDialog = true },
                     modifier = Modifier.testTag("memory_add_button")
@@ -162,6 +202,23 @@ fun YunaMemoryScreen(
                     .fillMaxWidth()
                     .testTag("memory_search_input")
             )
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+            ) {
+                listOf("All", "Profile", "Topics", "Areas").forEach { bucket ->
+                    val count = bucketCounts[bucket] ?: 0
+                    FilterChip(
+                        selected = selectedBucket == bucket,
+                        onClick = { selectedBucket = bucket },
+                        label = { Text("$bucket ($count)") },
+                        modifier = Modifier.testTag("memory_filter_${bucket.lowercase()}")
+                    )
+                }
+            }
 
             Column(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -408,6 +465,138 @@ fun YunaMemoryScreen(
             }
         )
     }
+
+    if (showBackupDialog) {
+        MemoryBackupDialog(
+            recordCount = records.size,
+            onCopyJson = {
+                val json = onExportBackupJson()
+                val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cb?.setPrimaryClip(ClipData.newPlainText("Yuna Memory Backup", json))
+                json
+            },
+            onShareJson = {
+                val json = onExportBackupJson()
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "Yuna Memory Backup")
+                    putExtra(Intent.EXTRA_TEXT, json)
+                }
+                runCatching {
+                    context.startActivity(Intent.createChooser(sendIntent, "Share memory backup"))
+                }
+            },
+            onImportJson = onImportBackupJson,
+            onDismiss = { showBackupDialog = false }
+        )
+    }
+}
+
+@Composable
+internal fun MemoryBackupDialog(
+    recordCount: Int,
+    onCopyJson: () -> String,
+    onShareJson: () -> Unit,
+    onImportJson: (String) -> Int,
+    onDismiss: () -> Unit
+) {
+    var restoreInput by remember { mutableStateOf("") }
+    var statusText by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp)
+            .widthIn(max = 480.dp),
+        title = { Text("Memory backup & restore") },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Text(
+                    text = "Export $recordCount saved item(s) as JSON or paste a previous backup below to merge new items (duplicates are skipped).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    FilledTonalButton(
+                        onClick = {
+                            onCopyJson()
+                            statusText = "Copied backup JSON to clipboard."
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("memory_backup_copy")
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Copy JSON", maxLines = 1)
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            onShareJson()
+                            statusText = "Opened share sheet."
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("memory_backup_share")
+                    ) {
+                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Share", maxLines = 1)
+                    }
+                }
+                OutlinedTextField(
+                    value = restoreInput,
+                    onValueChange = { restoreInput = it },
+                    label = { Text("Paste backup JSON to restore") },
+                    singleLine = false,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 88.dp, max = 160.dp)
+                        .testTag("memory_restore_input")
+                )
+                statusText?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag("memory_backup_status")
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val count = onImportJson(restoreInput)
+                    statusText = if (count > 0) {
+                        restoreInput = ""
+                        "Restored $count new item(s)."
+                    } else {
+                        "No new items added."
+                    }
+                },
+                enabled = restoreInput.isNotBlank(),
+                modifier = Modifier.testTag("memory_restore_confirm")
+            ) {
+                Text("Restore")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        }
+    )
 }
 
 @Composable

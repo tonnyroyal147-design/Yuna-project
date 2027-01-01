@@ -84,6 +84,24 @@ enum class SkillToolType(
         title = "Create local reminder",
         plainActionLabel = "Save a local reminder on this phone",
         argumentHint = "Reminder text (or {{input}})"
+    ),
+    DELEGATE_SWARM(
+        id = "delegate_swarm",
+        title = "Delegate to Multi-Agent Swarm",
+        plainActionLabel = "Split goal across Scout, Analyst, Builder & Aegis agents in parallel while Yuna stays free",
+        argumentHint = "Goal or task to distribute (or {{input}})"
+    ),
+    HANDS_TASK(
+        id = "hands_task",
+        title = "Execute in Hands Mode (Skydive)",
+        plainActionLabel = "Execute the goal step-by-step in Hands mode on allowed apps",
+        argumentHint = "Goal for Hands mode (or {{input}})"
+    ),
+    LEARN_SCREEN(
+        id = "learn_screen",
+        title = "Learn workflow from shared screen/video",
+        plainActionLabel = "Analyze tutorial video or document on screen and distill step-by-step actions",
+        argumentHint = "Topic or focus of the tutorial (or {{input}})"
     );
 
     companion object {
@@ -368,3 +386,92 @@ object SkillPolicyGuard {
         ).getOrThrow()
     }
 }
+
+object BuiltInSkillPresets {
+    const val MULTI_AGENT_SWARM_ID = "builtin_multi_agent_swarm"
+    const val CREATOR_STUDIO_SKILL_ID = "builtin_creator_studio_skills"
+    const val SCREEN_LEARNER_SKILL_ID = "builtin_screen_video_learner"
+
+    fun multiAgentSwarmSkill(): YunaSkill = YunaSkill(
+        id = MULTI_AGENT_SWARM_ID,
+        name = "Multi-Agent Swarm",
+        triggerPhrases = listOf(
+            "multi agent",
+            "delegate",
+            "swarm",
+            "split task",
+            "run agents",
+            "team up"
+        ),
+        instructions = "Distribute complex work concurrently across Scout (research), Analyst (plan), Builder (drafts), and Aegis Verifier (safety audit) so Yuna can stay focused on chatting with you.",
+        steps = listOf(
+            SkillStep(
+                tool = SkillToolType.DELEGATE_SWARM,
+                argumentTemplate = "{{input}}",
+                note = "Run parallel worker agents in background and summarize verified results"
+            )
+        ),
+        enabled = true,
+        source = "GitHub Swarm"
+    )
+
+    fun creatorStudioSkill(): YunaSkill = YunaSkill(
+        id = CREATOR_STUDIO_SKILL_ID,
+        name = "Creator Studio (Music & Video)",
+        triggerPhrases = listOf(
+            "video editing",
+            "music production",
+            "edit video",
+            "cut on beat",
+            "music video",
+            "video skills",
+            "music skills",
+            "create beat"
+        ),
+        instructions = "Execute creator production workflows for music and video editing. In video editing: analyze timeline cuts, remove dead air, and cut to drum beat transients (-14 LUFS standard). In music production: detect BPM/key, arrange stems, and trigger Hands mode on your editor or DAW.",
+        steps = listOf(
+            SkillStep(
+                tool = SkillToolType.REPLY,
+                argumentTemplate = "Checking timeline & audio rules: -14 LUFS loudness standard, 3-second hook rule, and beat-synced cut markers.",
+                note = "Apply creator production guidelines"
+            ),
+            SkillStep(
+                tool = SkillToolType.HANDS_TASK,
+                argumentTemplate = "{{input}}",
+                note = "Execute editing or production actions in Hands mode"
+            )
+        ),
+        enabled = true,
+        source = "GitHub Creator Skills"
+    )
+
+    fun screenVideoLearnerSkill(): YunaSkill = YunaSkill(
+        id = SCREEN_LEARNER_SKILL_ID,
+        name = "Screen & Video Learner (Skydive)",
+        triggerPhrases = listOf(
+            "learn from video",
+            "learn from screen",
+            "watch and learn",
+            "screen learner",
+            "learn this",
+            "tutorial to hands",
+            "follow tutorial"
+        ),
+        instructions = "Watch tutorial videos or research documents shared on screen, distill actionable step-by-step techniques into memory, and transition into Hands mode to perform the learned tasks step-by-step (Skydive GPT style).",
+        steps = listOf(
+            SkillStep(
+                tool = SkillToolType.LEARN_SCREEN,
+                argumentTemplate = "{{input}}",
+                note = "Distill demonstrated tutorial steps from screen into workflow"
+            ),
+            SkillStep(
+                tool = SkillToolType.HANDS_TASK,
+                argumentTemplate = "{{input}}",
+                note = "Carry out the demonstrated actions in Hands mode"
+            )
+        ),
+        enabled = true,
+        source = "GitHub Skydive"
+    )
+}
+

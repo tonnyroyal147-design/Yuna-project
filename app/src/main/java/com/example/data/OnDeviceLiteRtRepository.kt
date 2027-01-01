@@ -1,6 +1,9 @@
 package com.example.data
 
+import android.app.ActivityManager
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.StatFs
 import android.provider.OpenableColumns
@@ -19,11 +22,16 @@ import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.LogSeverity
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URL
 import java.util.Locale
 
 data class ImportedOnDeviceModel(
@@ -80,8 +88,43 @@ object OnDeviceModelUtils {
 
     fun getFreeStorageBytes(dir: File): Long = runCatching {
         if (!dir.exists()) dir.mkdirs()
-        StatFs(dir.absolutePath).availableBytes
+        val statBytes = runCatching { StatFs(dir.absolutePath).availableBytes }.getOrDefault(0L)
+        if (statBytes > 0L) statBytes else dir.usableSpace.coerceAtLeast(0L)
     }.getOrDefault(0L)
+
+    enum class RamFit(val label: String) {
+        GREAT("Fits phone RAM"),
+        TIGHT("Tight RAM"),
+        LOW("Low RAM"),
+        UNKNOWN("")
+    }
+
+    fun getDeviceTotalRamGb(context: Context): Int = runCatching {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return 0
+        val info = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(info)
+        if (info.totalMem <= 0L) return 0
+        val gb = info.totalMem.toDouble() / (1024.0 * 1024.0 * 1024.0)
+        kotlin.math.ceil(gb).toInt().coerceAtLeast(1)
+    }.getOrDefault(0)
+
+    fun evaluateRamFit(recommendedRamGb: Int, deviceRamGb: Int): RamFit {
+        if (deviceRamGb <= 0 || recommendedRamGb <= 0) return RamFit.UNKNOWN
+        return when {
+            deviceRamGb >= recommendedRamGb -> RamFit.GREAT
+            deviceRamGb + 1 >= recommendedRamGb -> RamFit.TIGHT
+            else -> RamFit.LOW
+        }
+    }
+
+    fun isUnmeteredWifi(context: Context): Boolean = runCatching {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    }.getOrDefault(false)
 
     fun validateModelFile(file: File): String? {
         if (!file.exists() || !file.isFile) {
@@ -129,11 +172,18 @@ object OnDeviceModelUtils {
  * Manages importing, validating, loading, streaming, and unloading Google LiteRT-LM (.litertlm)
  * models strictly on-device. No API key or network access is ever used.
  */
-class OnDeviceLiteRtRepository(private val context: Context) {
+class OnDeviceLiteRtRepository internal constructor(
+    private val context: Context,
+    private val allowInsecureLocalForTests: Boolean
+) {
+    constructor(context: Context) : this(context = context, allowInsecureLocalForTests = false)
 
     private companion object {
         const val TAG = "OnDeviceLiteRt"
         const val MAX_USER_PROMPT_CHARS = 6000
+        const val DOWNLOAD_CONNECT_TIMEOUT_MS = 15_000
+        const val DOWNLOAD_READ_TIMEOUT_MS = 30_000
+        const val MAX_DOWNLOAD_REDIRECTS = 5
     }
 
     private val mutex = Mutex()
@@ -148,10 +198,62 @@ class OnDeviceLiteRtRepository(private val context: Context) {
     @Volatile
     private var lastUsedAtMs: Long = 0L
 
+    /**
+     * Prefers app-specific external phone storage (`Android/data/<pkg>/files/litertlm`)
+     * so large `.litertlm` models are saved directly on phone storage without needing
+     * broad storage permissions, falling back to internal `filesDir/litertlm`.
+     */
     val modelsDir: File
-        get() = File(context.filesDir, "litertlm").apply { if (!exists()) mkdirs() }
+        get() {
+            val externalDir = runCatching { context.getExternalFilesDir("litertlm") }.getOrNull()
+            val chosen = if (externalDir != null && (externalDir.exists() || externalDir.mkdirs())) {
+                externalDir
+            } else {
+                File(context.filesDir, "litertlm")
+            }
+            if (!chosen.exists()) chosen.mkdirs()
+            return chosen
+        }
+
+    val allModelDirs: List<File>
+        get() = buildList {
+            val primary = modelsDir
+            add(primary)
+            val internal = File(context.filesDir, "litertlm")
+            if (internal.absolutePath != primary.absolutePath) {
+                add(internal)
+            }
+        }
+
+    fun storageDisplayPath(): String = modelsDir.absolutePath
 
     fun freeStorageBytes(): Long = OnDeviceModelUtils.getFreeStorageBytes(modelsDir)
+
+    fun deviceRamGb(): Int = OnDeviceModelUtils.getDeviceTotalRamGb(context)
+
+    fun isUnmeteredWifi(): Boolean = OnDeviceModelUtils.isUnmeteredWifi(context)
+
+    private fun partialFileFor(safeName: String): File = File(modelsDir, ".downloading_$safeName.part")
+
+    fun partialDownloadBytes(fileName: String): Long {
+        val safeName = OnDeviceModelUtils.sanitizeFileName(fileName)
+        val part = partialFileFor(safeName)
+        return if (part.exists() && part.isFile) part.length().coerceAtLeast(0L) else 0L
+    }
+
+    fun listPartialDownloads(fileNames: List<String>): Map<String, Long> = buildMap {
+        for (name in fileNames) {
+            val bytes = partialDownloadBytes(name)
+            if (bytes > 0L) put(name, bytes)
+        }
+    }
+
+    fun discardPartialDownload(fileName: String) {
+        val safeName = OnDeviceModelUtils.sanitizeFileName(fileName)
+        runCatching { partialFileFor(safeName).delete() }
+        // Clean legacy .tmp too if present
+        runCatching { File(modelsDir, ".downloading_$safeName.tmp").delete() }
+    }
 
     fun isModelLoaded(path: String): Boolean =
         engine != null && loadedModelPath == path && path.isNotBlank()
@@ -245,12 +347,8 @@ class OnDeviceLiteRtRepository(private val context: Context) {
                     throw IllegalStateException("The selected .litertlm file appears empty or incomplete.")
                 }
 
-                // Remove any previous imported .litertlm files before renaming into place.
-                dir.listFiles()?.forEach { existing ->
-                    if (existing != tempFile && existing.isFile && OnDeviceModelUtils.isValidModelFileName(existing.name)) {
-                        existing.delete()
-                    }
-                }
+                // Remove any previous imported/downloaded .litertlm files before renaming into place.
+                cleanupOldModelsLocked(exclude = tempFile)
                 if (destFile.exists()) destFile.delete()
                 if (!tempFile.renameTo(destFile)) {
                     tempFile.copyTo(destFile, overwrite = true)
@@ -267,6 +365,264 @@ class OnDeviceLiteRtRepository(private val context: Context) {
             } catch (e: Exception) {
                 if (tempFile.exists()) tempFile.delete()
                 throw e
+            }
+        }
+    }
+
+    /**
+     * Streams a `.litertlm` model from an HTTPS URL directly into app-specific phone storage
+     * with HTTP `Range` resume support (`.downloading_<name>.part`), free-space checks,
+     * safe cross-host redirect handling (stripping auth headers), and cooperative pause/cancel.
+     */
+    suspend fun downloadModelFromUrl(
+        downloadUrl: String,
+        fileName: String,
+        expectedSizeBytes: Long = 0L,
+        authToken: String? = null,
+        resumeIfAvailable: Boolean = true,
+        onProgress: (progress: Float, bytesReceived: Long, bytesTotal: Long, statusLabel: String) -> Unit
+    ): Result<ImportedOnDeviceModel> = withContext(Dispatchers.IO) {
+        val safeName = OnDeviceModelUtils.sanitizeFileName(fileName)
+        if (!OnDeviceModelUtils.isValidModelFileName(safeName)) {
+            return@withContext Result.failure(
+                IllegalArgumentException("Download filename must end with .litertlm.")
+            )
+        }
+        val cleanUrl = downloadUrl.trim()
+        if (!allowInsecureLocalForTests && !cleanUrl.startsWith("https://", ignoreCase = true)) {
+            return@withContext Result.failure(
+                IllegalArgumentException("Model downloads must use HTTPS.")
+            )
+        }
+
+        val dir = modelsDir
+        val tempFile = partialFileFor(safeName)
+        val destFile = File(dir, safeName)
+        if (!resumeIfAvailable && tempFile.exists()) {
+            tempFile.delete()
+        }
+        val existingBytes = if (resumeIfAvailable && tempFile.exists() && tempFile.isFile) {
+            tempFile.length().coerceAtLeast(0L)
+        } else 0L
+
+        val remainingNeeded = if (expectedSizeBytes > 0L) (expectedSizeBytes - existingBytes).coerceAtLeast(0L) else 0L
+        val freeBefore = freeStorageBytes()
+        if (remainingNeeded > 0L && !OnDeviceModelUtils.hasEnoughStorage(remainingNeeded, freeBefore)) {
+            val need = OnDeviceModelUtils.formatBytes(remainingNeeded + OnDeviceModelUtils.STORAGE_BUFFER_BYTES)
+            val have = OnDeviceModelUtils.formatBytes(freeBefore)
+            return@withContext Result.failure(
+                IllegalStateException("Not enough phone storage. Need $need free (includes 150 MB buffer), but only $have is available.")
+            )
+        }
+
+        unload()
+
+        var connection: HttpURLConnection? = null
+        var keepPartialOnError = true
+        try {
+            var currentUrl = cleanUrl
+            val originHost = runCatching { URL(cleanUrl).host.lowercase(Locale.ROOT) }.getOrDefault("")
+            var sendAuth = !authToken.isNullOrBlank()
+            var requestedOffset = existingBytes
+            var responseCode = -1
+
+            for (hop in 0..MAX_DOWNLOAD_REDIRECTS) {
+                currentCoroutineContext().ensureActive()
+                val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    instanceFollowRedirects = false
+                    connectTimeout = DOWNLOAD_CONNECT_TIMEOUT_MS
+                    readTimeout = DOWNLOAD_READ_TIMEOUT_MS
+                    setRequestProperty("User-Agent", "YunaAndroid/1.0")
+                    if (requestedOffset > 0L) {
+                        setRequestProperty("Range", "bytes=$requestedOffset-")
+                    }
+                    if (sendAuth && !authToken.isNullOrBlank()) {
+                        setRequestProperty("Authorization", "Bearer ${authToken.trim()}")
+                    }
+                }
+                connection = conn
+                responseCode = conn.responseCode
+                if (responseCode in setOf(301, 302, 303, 307, 308)) {
+                    val loc = conn.getHeaderField("Location")
+                    conn.disconnect()
+                    connection = null
+                    if (loc.isNullOrBlank() || hop == MAX_DOWNLOAD_REDIRECTS) {
+                        throw IllegalStateException("Download redirect failed (HTTP $responseCode).")
+                    }
+                    val nextUrl = URI(currentUrl).resolve(loc).toString()
+                    if (!allowInsecureLocalForTests && !nextUrl.startsWith("https://", ignoreCase = true)) {
+                        throw IllegalStateException("Blocked insecure non-HTTPS redirect during model download.")
+                    }
+                    val nextHost = runCatching { URL(nextUrl).host.lowercase(Locale.ROOT) }.getOrDefault("")
+                    if (nextHost != originHost) {
+                        // Hugging Face redirects to signed CDN URLs; never leak HF token to another host.
+                        sendAuth = false
+                    }
+                    currentUrl = nextUrl
+                    continue
+                }
+                // Handle HTTP 416 (Range Not Satisfiable): restart cleanly once if partial file diverged.
+                if (responseCode == 416 && requestedOffset > 0L) {
+                    conn.disconnect()
+                    connection = null
+                    if (expectedSizeBytes > 0L && requestedOffset == expectedSizeBytes) {
+                        // Already completely downloaded in .part
+                        responseCode = 299
+                        break
+                    }
+                    tempFile.delete()
+                    requestedOffset = 0L
+                    continue
+                }
+                break
+            }
+
+            if (responseCode != 299) {
+                val activeConn = connection ?: throw IllegalStateException("Failed to open model download connection.")
+                if (responseCode == 401 || responseCode == 403) {
+                    keepPartialOnError = false
+                    throw IllegalStateException("This model requires a Hugging Face access token (HTTP $responseCode). Accept its license on Hugging Face and try again with a read token.")
+                }
+                if (responseCode !in 200..299) {
+                    throw IllegalStateException("Model download failed (HTTP $responseCode).")
+                }
+
+                val isResumed = responseCode == 206 && requestedOffset > 0L
+                val startOffset = if (isResumed) requestedOffset else 0L
+                if (!isResumed && tempFile.exists()) {
+                    tempFile.delete()
+                }
+
+                val headerLen = activeConn.contentLengthLong
+                val contentRangeTotal = parseContentRangeTotal(activeConn.getHeaderField("Content-Range"))
+                val totalBytes = when {
+                    contentRangeTotal > 0L -> contentRangeTotal
+                    headerLen > 0L && isResumed -> startOffset + headerLen
+                    headerLen > 0L -> headerLen
+                    expectedSizeBytes > 0L -> expectedSizeBytes
+                    else -> 0L
+                }
+                val bytesLeft = if (totalBytes > 0L) (totalBytes - startOffset).coerceAtLeast(0L) else 0L
+                if (bytesLeft > 0L && !OnDeviceModelUtils.hasEnoughStorage(bytesLeft, freeBefore)) {
+                    val need = OnDeviceModelUtils.formatBytes(bytesLeft + OnDeviceModelUtils.STORAGE_BUFFER_BYTES)
+                    val have = OnDeviceModelUtils.formatBytes(freeBefore)
+                    throw IllegalStateException("Not enough phone storage. Need $need free, but only $have is available.")
+                }
+
+                var received = startOffset
+                var lastReportedPct = -1
+                var lastReportedMs = 0L
+                val buffer = ByteArray(128 * 1024)
+
+                if (isResumed && totalBytes > 0L) {
+                    val initProgress = (received.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                    onProgress(
+                        initProgress,
+                        received,
+                        totalBytes,
+                        "Resuming from ${OnDeviceModelUtils.formatBytes(received)} / ${OnDeviceModelUtils.formatBytes(totalBytes)}…"
+                    )
+                }
+
+                activeConn.inputStream.use { inStream ->
+                    FileOutputStream(tempFile, isResumed).use { outStream ->
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val read = inStream.read(buffer)
+                            if (read <= 0) break
+                            outStream.write(buffer, 0, read)
+                            received += read
+
+                            val nowMs = System.currentTimeMillis()
+                            if (totalBytes > 0L) {
+                                val progress = (received.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                                val pct = (progress * 100).toInt()
+                                if (pct != lastReportedPct || nowMs - lastReportedMs >= 350L) {
+                                    lastReportedPct = pct
+                                    lastReportedMs = nowMs
+                                    onProgress(
+                                        progress,
+                                        received,
+                                        totalBytes,
+                                        "Downloading ${OnDeviceModelUtils.formatBytes(received)} / ${OnDeviceModelUtils.formatBytes(totalBytes)} ($pct%)"
+                                    )
+                                }
+                            } else if (nowMs - lastReportedMs >= 350L) {
+                                lastReportedMs = nowMs
+                                onProgress(
+                                    0f,
+                                    received,
+                                    0L,
+                                    "Downloading ${OnDeviceModelUtils.formatBytes(received)}…"
+                                )
+                            }
+                        }
+                        outStream.flush()
+                    }
+                }
+
+                if (totalBytes > 0L && received < totalBytes) {
+                    throw IllegalStateException(
+                        "Download paused early at ${OnDeviceModelUtils.formatBytes(received)} of ${OnDeviceModelUtils.formatBytes(totalBytes)}. Tap Resume to continue."
+                    )
+                }
+            }
+
+            if (tempFile.length() < OnDeviceModelUtils.MIN_VALID_MODEL_BYTES) {
+                keepPartialOnError = false
+                throw IllegalStateException("Downloaded file is too small or incomplete (${OnDeviceModelUtils.formatBytes(tempFile.length())}).")
+            }
+
+            cleanupOldModelsLocked(exclude = tempFile)
+            if (destFile.exists()) destFile.delete()
+            if (!tempFile.renameTo(destFile)) {
+                tempFile.copyTo(destFile, overwrite = true)
+                tempFile.delete()
+            }
+
+            val finalErr = OnDeviceModelUtils.validateModelFile(destFile)
+            if (finalErr != null) {
+                destFile.delete()
+                keepPartialOnError = false
+                throw IllegalStateException(finalErr)
+            }
+
+            val finalSize = destFile.length()
+            onProgress(1f, finalSize, finalSize, "Installed on phone storage (${OnDeviceModelUtils.formatBytes(finalSize)}).")
+
+            Result.success(
+                ImportedOnDeviceModel(
+                    fileName = safeName,
+                    filePath = destFile.absolutePath,
+                    fileSizeBytes = finalSize,
+                    freeStorageBytes = freeStorageBytes()
+                )
+            )
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            // Keep .part file so user can resume seamlessly later!
+            throw ce
+        } catch (e: Exception) {
+            if (!keepPartialOnError && tempFile.exists()) tempFile.delete()
+            Result.failure(e)
+        } finally {
+            runCatching { connection?.disconnect() }
+        }
+    }
+
+    private fun parseContentRangeTotal(header: String?): Long {
+        if (header.isNullOrBlank()) return 0L
+        val totalPart = header.substringAfter('/', missingDelimiterValue = "").trim()
+        return if (totalPart == "*" || totalPart.isBlank()) 0L else totalPart.toLongOrNull() ?: 0L
+    }
+
+    private fun cleanupOldModelsLocked(exclude: File? = null) {
+        allModelDirs.forEach { d ->
+            if (!d.exists()) return@forEach
+            d.listFiles()?.forEach { existing ->
+                if (existing != exclude && existing.isFile && OnDeviceModelUtils.isValidModelFileName(existing.name)) {
+                    existing.delete()
+                }
             }
         }
     }
@@ -509,9 +865,12 @@ class OnDeviceLiteRtRepository(private val context: Context) {
         if (path.isNotBlank()) {
             runCatching { File(path).delete() }
         }
-        modelsDir.listFiles()?.forEach { f ->
-            if (f.isFile && (OnDeviceModelUtils.isValidModelFileName(f.name) || f.name.endsWith(".tmp"))) {
-                runCatching { f.delete() }
+        allModelDirs.forEach { dir ->
+            if (!dir.exists()) return@forEach
+            dir.listFiles()?.forEach { f ->
+                if (f.isFile && (OnDeviceModelUtils.isValidModelFileName(f.name) || f.name.endsWith(".tmp") || f.name.endsWith(".part"))) {
+                    runCatching { f.delete() }
+                }
             }
         }
         freeStorageBytes()

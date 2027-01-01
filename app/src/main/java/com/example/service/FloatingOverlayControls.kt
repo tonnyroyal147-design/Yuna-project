@@ -536,7 +536,8 @@ class FloatingChatInputBar(
     onMicClick: () -> Unit = onClose,
     pinnedActions: List<ResolvedBallAction> = emptyList(),
     isScreenSharing: Boolean = ScreenFrameHolder.isSharing.value || ScreenFrameHolder.hasFrame.value,
-    onPinnedActionClick: (ResolvedBallAction) -> Unit = {}
+    onPinnedActionClick: (ResolvedBallAction) -> Unit = {},
+    initialText: String = ""
 ) : LinearLayout(context) {
 
     val input: EditText
@@ -655,6 +656,43 @@ class FloatingChatInputBar(
                 )
             }
 
+            addMinimalChip(
+                text = "✋ Hands",
+                highlighted = true,
+                cd = "Trigger Hands mode",
+                onClick = {
+                    input.setText("Hands: ")
+                    input.setSelection(input.text?.length ?: 0)
+                }
+            )
+            addMinimalChip(
+                text = "🎬 Video Edit",
+                highlighted = false,
+                cd = "Video editing skill",
+                onClick = {
+                    input.setText("Hands: edit video and cut on beat")
+                    input.setSelection(input.text?.length ?: 0)
+                }
+            )
+            addMinimalChip(
+                text = "🎵 Music Beat",
+                highlighted = false,
+                cd = "Music production skill",
+                onClick = {
+                    input.setText("Hands: arrange music beat stems")
+                    input.setSelection(input.text?.length ?: 0)
+                }
+            )
+            addMinimalChip(
+                text = "👁️ Learn Screen",
+                highlighted = false,
+                cd = "Learn from screen",
+                onClick = {
+                    input.setText("learn from screen and edit")
+                    input.setSelection(input.text?.length ?: 0)
+                }
+            )
+
             scroll.addView(chipRow)
             addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         }
@@ -686,6 +724,10 @@ class FloatingChatInputBar(
             maxLines = 2
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             imeOptions = EditorInfo.IME_ACTION_SEND
+            if (initialText.isNotBlank()) {
+                setText(initialText)
+                setSelection(initialText.length)
+            }
             setOnEditorActionListener { _, actionId, _ ->
                 if (actionId == EditorInfo.IME_ACTION_SEND) {
                     submit(onSend)

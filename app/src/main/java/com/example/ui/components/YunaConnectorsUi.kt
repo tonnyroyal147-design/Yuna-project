@@ -482,10 +482,10 @@ fun ConnectorEditorDialog(
                     Text("Tap one to fill everything in", style = MaterialTheme.typography.labelSmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(
-                            Triple("DeepWiki", "https://mcp.deepwiki.com/mcp", "Answers about open-source projects. No key."),
-                            Triple("Context7", "https://mcp.context7.com/mcp", "Up-to-date coding documentation."),
-                            Triple("Hugging Face", "https://huggingface.co/mcp", "Search AI models and datasets."),
-                            Triple("GitHub", "https://api.githubcopilot.com/mcp/", "Your repositories. Needs your GitHub token.")
+                            Triple("DeepWiki", "https://mcp.deepwiki.com/mcp", "Answers about open-source repos. No key needed."),
+                            Triple("Context7", "https://mcp.context7.com/mcp", "Up-to-date coding documentation. No key needed."),
+                            Triple("Hugging Face", "https://huggingface.co/mcp", "Search AI models and datasets. No key needed."),
+                            Triple("GitHub", "https://api.githubcopilot.com/mcp/", "Your repositories. Needs a GitHub token below.")
                         ).forEach { (title, url, about) ->
                             FilterChip(
                                 selected = endpointUrl == url,
@@ -650,6 +650,36 @@ fun ConnectorEditorDialog(
     )
 }
 
+internal fun buildSchemaTemplateJson(inputSchemaJson: String): String {
+    if (inputSchemaJson.isBlank()) return ""
+    return runCatching {
+        val root = org.json.JSONObject(inputSchemaJson)
+        val props = root.optJSONObject("properties") ?: return@runCatching ""
+        val reqArr = root.optJSONArray("required")
+        val requiredKeys = buildSet {
+            if (reqArr != null) {
+                for (i in 0 until reqArr.length()) {
+                    val k = reqArr.optString(i).trim()
+                    if (k.isNotBlank()) add(k)
+                }
+            }
+        }
+        val keys = props.keys().asSequence().toList()
+        val chosen = if (requiredKeys.isNotEmpty()) requiredKeys.toList() else keys.take(3)
+        if (chosen.isEmpty()) return@runCatching ""
+        val template = org.json.JSONObject()
+        for (key in chosen) {
+            val type = props.optJSONObject(key)?.optString("type").orEmpty().lowercase()
+            when (type) {
+                "number", "integer" -> template.put(key, 0)
+                "boolean" -> template.put(key, false)
+                else -> template.put(key, "")
+            }
+        }
+        template.toString()
+    }.getOrDefault("")
+}
+
 @Composable
 private fun ConnectorToolTestDialog(
     connector: YunaConnector,
@@ -657,12 +687,25 @@ private fun ConnectorToolTestDialog(
     onRun: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var inputText by remember { mutableStateOf("") }
+    val toolSchema = remember(connector.discoveredTools, toolName) {
+        connector.discoveredTools.firstOrNull { it.name == toolName }
+    }
+    val initialTemplate = remember(toolSchema?.inputSchemaJson) {
+        buildSchemaTemplateJson(toolSchema?.inputSchemaJson.orEmpty())
+    }
+    var inputText by remember(toolName) { mutableStateOf(initialTemplate) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Run ${connector.name} · $toolName") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!toolSchema?.description.isNullOrBlank()) {
+                    Text(
+                        text = toolSchema!!.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 Text(
                     text = "Enter a query or JSON arguments to run against ${connector.hostLabel()}.",
                     style = MaterialTheme.typography.bodySmall
@@ -670,13 +713,16 @@ private fun ConnectorToolTestDialog(
                 OutlinedTextField(
                     value = inputText,
                     onValueChange = { inputText = it },
-                    placeholder = { Text("e.g., latest sprint notes or {\"q\":\"docs\"}") },
-                    modifier = Modifier.fillMaxWidth()
+                    placeholder = { Text(initialTemplate.ifBlank { "e.g., latest sprint notes or {\"q\":\"docs\"}" }) },
+                    modifier = Modifier.fillMaxWidth().testTag("connector_tool_args_input")
                 )
             }
         },
         confirmButton = {
-            Button(onClick = { onRun(inputText.trim()) }) {
+            Button(
+                onClick = { onRun(inputText.trim()) },
+                modifier = Modifier.testTag("connector_tool_run_confirm")
+            ) {
                 Text("Run tool")
             }
         },

@@ -57,17 +57,34 @@ import com.example.model.YunaOutfit
 import com.example.model.YunaRoom
 import com.example.model.YunaTouchZone
 import com.example.model.YunaUiState
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Coffee
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Monitor
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.ViewInAr
-import androidx.compose.material.icons.Icons
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.launch
+import com.example.model.MainTab
 import com.example.model.DailyMood
 import com.example.model.FocusPhase
 import com.example.model.OutreachEmailDraft
@@ -99,6 +116,7 @@ import com.example.ui.components.YunaToolsSheet
 import com.example.ui.components.YunaUpdateActions
 import com.example.ui.components.YunaUpdateDialog
 import com.example.ui.components.YunaCallAssistantScreen
+import com.example.ui.components.YunaConnectorDiagnosticsScreen
 import com.example.ui.components.YunaLiveAvatarStageSheet
 import com.example.ui.components.VoiceHomeControls
 import com.example.ui.components.YunaVoiceScreen
@@ -106,8 +124,11 @@ import com.example.ui.components.YunaAvatar
 import com.example.ui.components.YunaChatPanel
 import com.example.ui.components.YunaFocusStatusPill
 import com.example.ui.components.YunaFocusTimerCard
+import com.example.ui.components.YunaMeTab
+import com.example.ui.components.YunaMessagesTab
 import com.example.ui.components.YunaMoodCheckInSheet
 import com.example.ui.components.YunaMorningBriefingSheet
+import com.example.ui.components.YunaMultiAgentAndAegisSheet
 import com.example.ui.components.YunaMotionTestPanel
 import com.example.ui.components.YunaOutfitPickerSheet
 import com.example.ui.components.YunaOutreachSheet
@@ -159,44 +180,160 @@ fun YunaScreen(
         }
     }
 
-    Scaffold(
-        containerColor = Color.Transparent,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        contentWindowInsets = WindowInsets(0, 0, 0, 0)
-    ) { _ ->
-        Box(modifier = Modifier.fillMaxSize()) {
-            // Cozy animated room backdrop matched to active mode and time of day
-            YunaRoomBackdrop(
-                selectedRoom = state.selectedRoom,
-                selectedMode = state.selectedMode,
-                focusActive = state.focusTimer.isRunning,
-                propPulse = propPulse.value
-            )
+    BackHandler(enabled = state.selectedMainTab != MainTab.YUNA) {
+        settings.onSelectMainTab(MainTab.YUNA)
+    }
 
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-            ) {
-                val isWide = maxWidth >= 700.dp
-                val totalPhoneHeightPx = with(LocalDensity.current) { maxHeight.toPx() }.coerceAtLeast(1f)
-                val panelFraction = state.chatPanelFraction.coerceIn(0.16f, 0.58f)
-                val showWeightedPanel = state.chatExpanded && panelFraction > 0.17f
+    val messagesBadgeCount = remember(state.inboxDrafts, state.reminders, state.outreachLeads) {
+        state.inboxDrafts.count { !it.isSentOpened } +
+            state.reminders.count { it.enabled && !it.fired } +
+            OutreachEmailDrafter.dueOrOverdueCount(state.outreachLeads, System.currentTimeMillis())
+    }
 
-                if (isWide) {
-                    // Canonical side-by-side layout on tablets / foldables
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .windowInsetsPadding(WindowInsets.safeDrawing)
-                            .padding(16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-                        Box(
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isWide = maxWidth >= 700.dp
+
+        Scaffold(
+            containerColor = Color.Transparent,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            bottomBar = {
+                if (!isWide) {
+                    YunaBottomNavBar(
+                        selectedTab = state.selectedMainTab,
+                        messagesBadgeCount = messagesBadgeCount,
+                        onSelectTab = settings.onSelectMainTab
+                    )
+                }
+            },
+            contentWindowInsets = WindowInsets(0, 0, 0, 0)
+        ) { innerPadding ->
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Cozy animated room backdrop matched to active mode and time of day
+                YunaRoomBackdrop(
+                    selectedRoom = state.selectedRoom,
+                    selectedMode = state.selectedMode,
+                    focusActive = state.focusTimer.isRunning,
+                    propPulse = propPulse.value
+                )
+
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(bottom = innerPadding.calculateBottomPadding())
+                        .statusBarsPadding()
+                ) {
+                    val totalPhoneHeightPx = with(LocalDensity.current) { maxHeight.toPx() }.coerceAtLeast(1f)
+                    val panelFraction = state.chatPanelFraction.coerceIn(0.16f, 0.58f)
+                    val showWeightedPanel = state.chatExpanded && panelFraction > 0.17f
+
+                    if (isWide) {
+                        Row(
                             modifier = Modifier
-                                .weight(0.48f)
-                                .fillMaxHeight()
+                                .fillMaxSize()
+                                .windowInsetsPadding(WindowInsets.safeDrawing)
                         ) {
+                            YunaNavRail(
+                                selectedTab = state.selectedMainTab,
+                                messagesBadgeCount = messagesBadgeCount,
+                                onSelectTab = settings.onSelectMainTab
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                            ) {
+                                when (state.selectedMainTab) {
+                                    MainTab.MESSAGES -> {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                                            modifier = Modifier.fillMaxSize()
+                                        ) {
+                                            YunaMessagesTab(
+                                                state = state,
+                                                onOpenCallAssistant = ai.callAndCloneActions.onOpenCallAssistant,
+                                                onOpenReminders = settings.onOpenReminders,
+                                                onOpenMorningBriefing = studio.onOpenMorningBriefing,
+                                                onOpenOutreach = studio.onOpenOutreach,
+                                                onOpenOutreachDraft = studio.onOpenEmailDraft,
+                                                onPlayCallMemo = ai.callAndCloneActions.onPlayCallMemo,
+                                                onDialNumber = tools.onPrepareCallTool,
+                                                onSaveInboxDraft = library.onSaveInboxDraft,
+                                                onSendInboxDraft = library.onSendInboxDraft,
+                                                onDeleteInboxDraft = library.onDeleteInboxDraft,
+                                                onToggleReminder = settings.onToggleReminder
+                                            )
+                                        }
+                                    }
+                                    MainTab.ME -> {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                                            modifier = Modifier.fillMaxSize()
+                                        ) {
+                                            YunaMeTab(
+                                                state = state,
+                                                onOpenDigitalAssistantSettings = settings.onOpenDigitalAssistantSettings,
+                                                onAddLifeGoal = library.onAddLifeGoal,
+                                                onUpdateLifeGoalProgress = library.onUpdateLifeGoalProgress,
+                                                onToggleLifeGoalActive = library.onToggleLifeGoalActive,
+                                                onDeleteLifeGoal = library.onDeleteLifeGoal,
+                                                onOpenAiModels = ai.onOpenAiModels,
+                                                onOpenVoice = ai.onOpenVoice,
+                                                onOpenMemory = library.onOpenMemory,
+                                                onOpenConnectorDiagnostics = tools.onOpenConnectorDiagnostics,
+                                                onOpenCallAssistant = ai.callAndCloneActions.onOpenCallAssistant,
+                                                onOpenKnowledge = library.onOpenKnowledge,
+                                                onOpenSkills = library.onOpenSkills,
+                                                onOpenMultiAgentSheet = tools.onOpenMultiAgentSheet,
+                                                onSelectOutfit = avatar.onSelectOutfit,
+                                                onSelectRoom = avatar.onSelectRoom,
+                                                onVoiceCutenessChange = settings.onVoiceCutenessChange,
+                                                onPreviewVoice = settings.onPreviewVoice,
+                                                onPickSyncFolder = settings.onPickSyncFolder,
+                                                onSyncNow = settings.onSyncNow,
+                                                onRestoreFromFolder = settings.onRestoreFromFolder,
+                                                onDisconnectSyncFolder = settings.onDisconnectSyncFolder,
+                                                onSaveMemory = settings.onSaveMemory,
+                                                onToggleDarkMode = settings.onToggleDarkMode,
+                                                onToggleAutoWalk = avatar.onToggleAutoWalk,
+                                                onToggleDanceToMusic = avatar.onToggleDanceToMusic,
+                                                onToggleChibiMode = avatar.onToggleChibiMode,
+                                                onToggleNightGlow = avatar.onToggleNightGlow,
+                                                onTogglePillow = avatar.onTogglePillow,
+                                                onToggleChattyMode = chat.onToggleChattyMode,
+                                                onSelectAccessory = avatar.onSelectAccessory,
+                                                onToggleVoiceReplies = settings.onToggleVoiceReplies,
+                                                onAddWidgetClick = settings.onAddWidgetClick,
+                                                onOpenAppSettings = settings.onOpenAppSettings,
+                                                onToggleFloatingOverlay = settings.onPopOutClick,
+                                                onOverlaySizeChange = settings.onOverlaySizeChange,
+                                                onOverlayOpacityChange = settings.onOverlayOpacityChange,
+                                                onBubbleDurationChange = settings.onBubbleDurationChange,
+                                                onBubbleOpacityChange = settings.onBubbleOpacityChange,
+                                                onToggleBallPinnedShortcut = settings.onToggleBallPinnedShortcut,
+                                                onCalmModeChange = settings.onCalmModeChange,
+                                                onClimbObjectsChange = settings.onClimbObjectsChange,
+                                                onOpenAccessibilitySettings = settings.onOpenAccessibilitySettings,
+                                                onClearChat = chat.onClearChat,
+                                                onForgetMe = settings.onForgetMe,
+                                                onOpenHandsMode = settings.onOpenHandsMode,
+                                                onToggleUse2dYuna = settings.onToggleUse2dYuna,
+                                                updateActions = settings.updateActions
+                                            )
+                                        }
+                                    }
+                                    MainTab.YUNA -> {
+                                        // Canonical side-by-side layout on tablets / foldables
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(0.48f)
+                                                    .fillMaxHeight()
+                                            ) {
                             YunaCallFrames(
                                 cameraActive = state.liveCamera.isActive,
                                 lensFacing = state.liveCamera.lensFacing,
@@ -352,19 +489,108 @@ fun YunaScreen(
                             onAskTwentyQuestions = chat.onAskTwentyQuestions,
                             onCloseGame = chat.onCloseGame,
                             onMicClick = chat.onMicClick,
+                            onRetryConnectorTool = chat.onRetryConnectorTool,
+                            onAskAssistContext = chat.onAskAssistContext,
+                            onDismissAssistContext = chat.onDismissAssistContext,
+                            onOpenMultiAgentSheet = tools.onOpenMultiAgentSheet,
+                            onCancelSwarm = tools.onCancelMultiAgentSwarm,
                             modifier = Modifier
                                 .weight(0.52f)
                                 .fillMaxHeight()
                         )
-                    }
-                } else {
-                    // Phone layout: Yuna stage above + draggable rounded chat sheet below
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(if (showWeightedPanel) (1f - panelFraction) else 1f)
-                        ) {
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                    when (state.selectedMainTab) {
+                        MainTab.MESSAGES -> {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                YunaMessagesTab(
+                                    state = state,
+                                    onOpenCallAssistant = ai.callAndCloneActions.onOpenCallAssistant,
+                                    onOpenReminders = settings.onOpenReminders,
+                                    onOpenMorningBriefing = studio.onOpenMorningBriefing,
+                                    onOpenOutreach = studio.onOpenOutreach,
+                                    onOpenOutreachDraft = studio.onOpenEmailDraft,
+                                    onPlayCallMemo = ai.callAndCloneActions.onPlayCallMemo,
+                                    onDialNumber = tools.onPrepareCallTool,
+                                    onSaveInboxDraft = library.onSaveInboxDraft,
+                                    onSendInboxDraft = library.onSendInboxDraft,
+                                    onDeleteInboxDraft = library.onDeleteInboxDraft,
+                                    onToggleReminder = settings.onToggleReminder
+                                )
+                            }
+                        }
+                        MainTab.ME -> {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                YunaMeTab(
+                                    state = state,
+                                    onOpenDigitalAssistantSettings = settings.onOpenDigitalAssistantSettings,
+                                    onAddLifeGoal = library.onAddLifeGoal,
+                                    onUpdateLifeGoalProgress = library.onUpdateLifeGoalProgress,
+                                    onToggleLifeGoalActive = library.onToggleLifeGoalActive,
+                                    onDeleteLifeGoal = library.onDeleteLifeGoal,
+                                    onOpenAiModels = ai.onOpenAiModels,
+                                    onOpenVoice = ai.onOpenVoice,
+                                    onOpenMemory = library.onOpenMemory,
+                                    onOpenConnectorDiagnostics = tools.onOpenConnectorDiagnostics,
+                                    onOpenCallAssistant = ai.callAndCloneActions.onOpenCallAssistant,
+                                    onOpenKnowledge = library.onOpenKnowledge,
+                                    onOpenSkills = library.onOpenSkills,
+                                    onOpenMultiAgentSheet = tools.onOpenMultiAgentSheet,
+                                    onSelectOutfit = avatar.onSelectOutfit,
+                                    onSelectRoom = avatar.onSelectRoom,
+                                    onVoiceCutenessChange = settings.onVoiceCutenessChange,
+                                    onPreviewVoice = settings.onPreviewVoice,
+                                    onPickSyncFolder = settings.onPickSyncFolder,
+                                    onSyncNow = settings.onSyncNow,
+                                    onRestoreFromFolder = settings.onRestoreFromFolder,
+                                    onDisconnectSyncFolder = settings.onDisconnectSyncFolder,
+                                    onSaveMemory = settings.onSaveMemory,
+                                    onToggleDarkMode = settings.onToggleDarkMode,
+                                    onToggleAutoWalk = avatar.onToggleAutoWalk,
+                                    onToggleDanceToMusic = avatar.onToggleDanceToMusic,
+                                    onToggleChibiMode = avatar.onToggleChibiMode,
+                                    onToggleNightGlow = avatar.onToggleNightGlow,
+                                    onTogglePillow = avatar.onTogglePillow,
+                                    onToggleChattyMode = chat.onToggleChattyMode,
+                                    onSelectAccessory = avatar.onSelectAccessory,
+                                    onToggleVoiceReplies = settings.onToggleVoiceReplies,
+                                    onAddWidgetClick = settings.onAddWidgetClick,
+                                    onOpenAppSettings = settings.onOpenAppSettings,
+                                    onToggleFloatingOverlay = settings.onPopOutClick,
+                                    onOverlaySizeChange = settings.onOverlaySizeChange,
+                                    onOverlayOpacityChange = settings.onOverlayOpacityChange,
+                                    onBubbleDurationChange = settings.onBubbleDurationChange,
+                                    onBubbleOpacityChange = settings.onBubbleOpacityChange,
+                                    onToggleBallPinnedShortcut = settings.onToggleBallPinnedShortcut,
+                                    onCalmModeChange = settings.onCalmModeChange,
+                                    onClimbObjectsChange = settings.onClimbObjectsChange,
+                                    onOpenAccessibilitySettings = settings.onOpenAccessibilitySettings,
+                                    onClearChat = chat.onClearChat,
+                                    onForgetMe = settings.onForgetMe,
+                                    onOpenHandsMode = settings.onOpenHandsMode,
+                                    onToggleUse2dYuna = settings.onToggleUse2dYuna,
+                                    updateActions = settings.updateActions
+                                )
+                            }
+                        }
+                        MainTab.YUNA -> {
+                            // Phone layout: Yuna stage above + draggable rounded chat sheet below
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(if (showWeightedPanel) (1f - panelFraction) else 1f)
+                                ) {
                             YunaCallFrames(
                                 cameraActive = state.liveCamera.isActive,
                                 lensFacing = state.liveCamera.lensFacing,
@@ -525,6 +751,11 @@ fun YunaScreen(
                             onAskTwentyQuestions = chat.onAskTwentyQuestions,
                             onCloseGame = chat.onCloseGame,
                             onMicClick = chat.onMicClick,
+                            onRetryConnectorTool = chat.onRetryConnectorTool,
+                            onAskAssistContext = chat.onAskAssistContext,
+                            onDismissAssistContext = chat.onDismissAssistContext,
+                            onOpenMultiAgentSheet = tools.onOpenMultiAgentSheet,
+                            onCancelSwarm = tools.onCancelMultiAgentSwarm,
                             modifier = if (showWeightedPanel) {
                                 Modifier
                                     .fillMaxWidth()
@@ -536,6 +767,8 @@ fun YunaScreen(
                                     .testTag("chat_panel_container")
                             }
                         )
+                            }
+                        }
                     }
                 }
             }
@@ -553,7 +786,7 @@ fun YunaScreen(
                     onPreviewAnimationSet = avatar.onPreviewAnimationSet,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .padding(bottom = innerPadding.calculateBottomPadding())
                         .padding(horizontal = 12.dp, vertical = 12.dp)
                 )
             }
@@ -577,7 +810,7 @@ fun YunaScreen(
                     onClose = settings.onCloseFocusPanel,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .padding(bottom = innerPadding.calculateBottomPadding())
                         .padding(horizontal = 12.dp, vertical = 12.dp)
                 )
             }
@@ -644,6 +877,7 @@ fun YunaScreen(
             }
         }
     }
+}
 
     if (state.showSettings) {
         YunaSettingsSheet(
@@ -688,9 +922,28 @@ fun YunaScreen(
             onClearChat = chat.onClearChat,
             onForgetMe = settings.onForgetMe,
             onOpenHandsMode = settings.onOpenHandsMode,
+            onOpenConnectorDiagnostics = tools.onOpenConnectorDiagnostics,
+            onOpenDigitalAssistantSettings = settings.onOpenDigitalAssistantSettings,
+            onOpenMultiAgentSheet = tools.onOpenMultiAgentSheet,
             onOpenMemory = library.onOpenMemory,
             onToggleUse2dYuna = settings.onToggleUse2dYuna,
             updateActions = settings.updateActions
+        )
+    }
+
+    if (state.showConnectorDiagnosticsScreen) {
+        YunaConnectorDiagnosticsScreen(
+            connectors = state.connectors,
+            reports = state.connectorDiagnostics,
+            runningConnectorId = state.diagnosticRunningConnectorId,
+            runningAll = state.diagnosticsRunningAll,
+            isPrivateOrOffline = state.aiModels.privateModeEnabled ||
+                state.aiModels.brainMode == AiBrainMode.OFFLINE,
+            onRunDiagnostic = tools.onRunConnectorDiagnostic,
+            onRunAllDiagnostics = tools.onRunAllConnectorDiagnostics,
+            onSaveConnector = tools.onSaveConnector,
+            onToggleConnector = tools.onToggleConnector,
+            onClose = tools.onCloseConnectorDiagnostics
         )
     }
 
@@ -707,6 +960,11 @@ fun YunaScreen(
             onLoadModels = ai.onLoadProviderModels,
             onTestConnection = ai.onTestProviderConnection,
             onImportOnDeviceModel = ai.onImportOnDeviceModel,
+            onDownloadCatalogModel = ai.onDownloadCatalogModel,
+            onCancelOnDeviceDownload = ai.onCancelOnDeviceDownload,
+            onPauseOnDeviceDownload = ai.onPauseOnDeviceDownload,
+            onDiscardOnDevicePartial = ai.onDiscardOnDevicePartial,
+            onToggleWifiOnlyDownloads = ai.onToggleWifiOnlyDownloads,
             onLoadAndTestOnDeviceModel = ai.onLoadAndTestOnDeviceModel,
             onUnloadOnDeviceModel = ai.onUnloadOnDeviceModel,
             onDeleteOnDeviceModel = ai.onDeleteOnDeviceModel,
@@ -1013,6 +1271,8 @@ fun YunaScreen(
             onAddMemory = library.onAddMemoryRecord,
             onEditMemory = library.onEditMemoryRecord,
             onDeleteMemory = library.onDeleteMemoryRecord,
+            onExportBackupJson = library.onExportMemoryBackup,
+            onImportBackupJson = library.onImportMemoryBackup,
             onDismiss = library.onCloseMemory
         )
     }
@@ -1035,7 +1295,24 @@ fun YunaScreen(
             onToggleSkillEnabled = library.onToggleSkillEnabled,
             onDeleteSkill = library.onDeleteSkill,
             onRunSkill = library.onRunSkill,
+            onOpenMultiAgentSheet = tools.onOpenMultiAgentSheet,
+            onInstallMultiAgentSkill = library.onInstallMultiAgentSkill,
+            onInstallCreatorSkills = library.onInstallCreatorSkills,
+            onOpenHandsMode = settings.onOpenHandsMode,
             onDismiss = library.onCloseSkills
+        )
+    }
+
+    if (state.showMultiAgentSheet) {
+        YunaMultiAgentAndAegisSheet(
+            aegis = state.aegis,
+            activeSwarm = state.activeSwarm,
+            swarmHistory = state.swarmHistory,
+            onLaunchSwarm = tools.onLaunchMultiAgentSwarm,
+            onCancelSwarm = tools.onCancelMultiAgentSwarm,
+            onUpdateAegisConfig = tools.onUpdateAegisConfig,
+            onRunAegisSelfCheck = tools.onRunAegisSelfCheck,
+            onDismiss = tools.onCloseMultiAgentSheet
         )
     }
 
@@ -1231,3 +1508,163 @@ private fun YunaRoomPropButton(
         }
     }
 }
+
+@Composable
+private fun YunaBottomNavBar(
+    selectedTab: MainTab,
+    messagesBadgeCount: Int,
+    onSelectTab: (MainTab) -> Unit
+) {
+    val tabs = listOf(
+        Triple(MainTab.YUNA, Icons.Rounded.AutoAwesome, stringResource(R.string.nav_tab_yuna)),
+        Triple(MainTab.MESSAGES, Icons.Rounded.Forum, stringResource(R.string.nav_tab_messages)),
+        Triple(MainTab.ME, Icons.Rounded.Person, stringResource(R.string.nav_tab_me))
+    )
+
+    Surface(
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
+        tonalElevation = 4.dp,
+        shadowElevation = 8.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("main_bottom_nav")
+    ) {
+        Column {
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .heightIn(min = 58.dp)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                tabs.forEach { (tab, icon, label) ->
+                    val isSelected = selectedTab == tab
+                    val tag = "nav_tab_${tab.id}"
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 50.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { onSelectTab(tab) }
+                            .semantics { selected = isSelected }
+                            .testTag(tag)
+                            .padding(vertical = 4.dp)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(
+                                    if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                                    else Color.Transparent
+                                )
+                                .padding(horizontal = 14.dp, vertical = 3.dp)
+                        ) {
+                            if (tab == MainTab.MESSAGES && messagesBadgeCount > 0) {
+                                BadgedBox(
+                                    badge = {
+                                        Badge {
+                                            Text(
+                                                text = if (messagesBadgeCount > 99) "99+" else messagesBadgeCount.toString()
+                                            )
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = label,
+                                        tint = if (isSelected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            } else {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = label,
+                                    tint = if (isSelected) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun YunaNavRail(
+    selectedTab: MainTab,
+    messagesBadgeCount: Int,
+    onSelectTab: (MainTab) -> Unit
+) {
+    val tabs = listOf(
+        Triple(MainTab.YUNA, Icons.Rounded.AutoAwesome, stringResource(R.string.nav_tab_yuna)),
+        Triple(MainTab.MESSAGES, Icons.Rounded.Forum, stringResource(R.string.nav_tab_messages)),
+        Triple(MainTab.ME, Icons.Rounded.Person, stringResource(R.string.nav_tab_me))
+    )
+
+    NavigationRail(
+        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+        modifier = Modifier
+            .fillMaxHeight()
+            .testTag("main_nav_rail")
+    ) {
+        Spacer(Modifier.height(12.dp))
+        tabs.forEach { (tab, icon, label) ->
+            val isSelected = selectedTab == tab
+            NavigationRailItem(
+                selected = isSelected,
+                onClick = { onSelectTab(tab) },
+                icon = {
+                    if (tab == MainTab.MESSAGES && messagesBadgeCount > 0) {
+                        BadgedBox(
+                            badge = {
+                                Badge {
+                                    Text(if (messagesBadgeCount > 99) "99+" else messagesBadgeCount.toString())
+                                }
+                            }
+                        ) {
+                            Icon(icon, contentDescription = label)
+                        }
+                    } else {
+                        Icon(icon, contentDescription = label)
+                    }
+                },
+                label = { Text(label, maxLines = 1) },
+                modifier = Modifier.testTag("nav_tab_${tab.id}")
+            )
+        }
+    }
+}
+

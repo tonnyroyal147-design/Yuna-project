@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -106,6 +105,7 @@ import com.example.model.AiResponseState
 import com.example.model.AttachmentKind
 import com.example.model.CameraLensFacing
 import com.example.model.ChatMessage
+import com.example.model.ConnectorToolCardData
 import com.example.model.MemoryKind
 import com.example.model.MemorySuggestion
 import com.example.model.MessageSender
@@ -114,6 +114,7 @@ import com.example.model.WatchConnectionStatus
 import com.example.model.WatchWithMeState
 import com.example.model.YunaMode
 import com.example.model.YunaUiState
+import com.example.service.AssistContextSnapshot
 import com.example.ui.theme.LocalYunaColors
 
 @Composable
@@ -160,6 +161,11 @@ fun YunaChatPanel(
     onAskTwentyQuestions: (String) -> Unit,
     onCloseGame: () -> Unit,
     onMicClick: () -> Unit = onOpenTools,
+    onRetryConnectorTool: (ConnectorToolCardData) -> Unit = {},
+    onAskAssistContext: (String) -> Unit = {},
+    onDismissAssistContext: () -> Unit = {},
+    onOpenMultiAgentSheet: () -> Unit = {},
+    onCancelSwarm: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val extras = LocalYunaColors.current
@@ -196,7 +202,7 @@ fun YunaChatPanel(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier
             .fillMaxWidth()
-            .then(if (showCollapseHandle) Modifier.navigationBarsPadding().imePadding() else Modifier)
+            .then(if (showCollapseHandle) Modifier.imePadding() else Modifier)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Draggable handle for phone layout (drag up/down or tap to collapse/expand)
@@ -284,6 +290,35 @@ fun YunaChatPanel(
                         remainingCount = state.pendingMemories.size - 1,
                         onSave = { onSaveMemorySuggestion(first.id) },
                         onDismiss = { onDismissMemorySuggestion(first.id) },
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            // Digital Assistant captured screen context bar
+            AnimatedVisibility(visible = state.assistContext?.hasUsableContext == true) {
+                state.assistContext?.let { snap ->
+                    AssistContextBanner(
+                        snapshot = snap,
+                        onAskAboutScreen = {
+                            onAskAssistContext("Look at this screen context and help me understand or act on it.")
+                        },
+                        onSummarize = {
+                            onAskAssistContext("Summarize the key points from this screen briefly.")
+                        },
+                        onDismiss = onDismissAssistContext,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            // Multi-Agent Swarm background progress banner (Yuna stays free for normal chat)
+            AnimatedVisibility(visible = state.activeSwarm != null) {
+                state.activeSwarm?.let { swarm ->
+                    SwarmBackgroundProgressBanner(
+                        swarm = swarm,
+                        onInspect = onOpenMultiAgentSheet,
+                        onCancel = onCancelSwarm,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
                     )
                 }
@@ -392,7 +427,11 @@ fun YunaChatPanel(
                 ) {
                     items(state.messages, key = { it.id }) { msg ->
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            ChatBubble(message = msg)
+                            ChatBubble(
+                                message = msg,
+                                onRetryConnectorTool = onRetryConnectorTool,
+                                onOpenSwarmStudio = onOpenMultiAgentSheet
+                            )
                             if (msg.showsGameCards) {
                                 YunaGameLauncherCards(
                                     gameStats = state.gameStats,
@@ -968,7 +1007,123 @@ private fun ScreenSharingBanner(
 }
 
 @Composable
-private fun ChatBubble(message: ChatMessage) {
+private fun AssistContextBanner(
+    snapshot: AssistContextSnapshot,
+    onAskAboutScreen: () -> Unit,
+    onSummarize: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+        tonalElevation = 2.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("assist_context_banner")
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${stringResource(R.string.assist_context_ready_title)} • ${snapshot.displaySourceLabel()}",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val previewText = snapshot.extractedText.ifBlank { snapshot.webUri }
+                    if (previewText.isNotBlank()) {
+                        Text(
+                            text = previewText.replace('\n', ' '),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("assist_context_dismiss_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.attachment_clear_cd),
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable(onClick = onAskAboutScreen)
+                        .testTag("assist_context_ask_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.assist_context_ask),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable(onClick = onSummarize)
+                        .testTag("assist_context_summarize_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.assist_context_summarize),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatBubble(
+    message: ChatMessage,
+    onRetryConnectorTool: (ConnectorToolCardData) -> Unit = {},
+    onOpenSwarmStudio: () -> Unit = {}
+) {
     val isUser = message.sender == MessageSender.USER
     val extras = LocalYunaColors.current
 
@@ -1049,6 +1204,24 @@ private fun ChatBubble(message: ChatMessage) {
                         else -> MaterialTheme.colorScheme.onSurface
                     },
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                )
+            }
+
+            if (!isUser && message.connectorCard != null) {
+                ConnectorToolResultCard(
+                    messageId = message.id,
+                    card = message.connectorCard,
+                    onRetry = onRetryConnectorTool,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+            }
+
+            if (!isUser && message.swarmCard != null) {
+                SwarmResultChatCard(
+                    messageId = message.id,
+                    card = message.swarmCard,
+                    onOpenSwarmStudio = onOpenSwarmStudio,
+                    modifier = Modifier.padding(top = 6.dp)
                 )
             }
 

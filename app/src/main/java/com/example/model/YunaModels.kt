@@ -5,6 +5,7 @@ import androidx.annotation.StringRes
 import com.example.R
 import com.example.game.ActiveGameState
 import com.example.knowledge.KnowledgeDocument
+import com.example.service.AssistContextSnapshot
 import com.example.service.BallPinnedShortcut
 import com.example.service.RecentBallTool
 import com.example.wake.WakeWordRuntimeStatus
@@ -12,6 +13,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+
+enum class MainTab(val id: String, val label: String) {
+    YUNA("yuna", "Yuna"),
+    MESSAGES("messages", "Messages"),
+    ME("me", "Me")
+}
 
 enum class YunaExpression {
     IDLE,
@@ -116,6 +123,16 @@ enum class MessageSender {
     YUNA
 }
 
+data class ConnectorToolCardData(
+    val connectorId: String,
+    val connectorName: String,
+    val toolName: String,
+    val argumentsJson: String = "{}",
+    val sourceUrl: String = "",
+    val outputText: String = "",
+    val isError: Boolean = false
+)
+
 data class ChatMessage(
     val id: String = UUID.randomUUID().toString(),
     val sender: MessageSender,
@@ -126,7 +143,9 @@ data class ChatMessage(
     val isError: Boolean = false,
     val showsGameCards: Boolean = false,
     val modelLabel: String? = null,
-    val sourceFiles: List<String> = emptyList()
+    val sourceFiles: List<String> = emptyList(),
+    val connectorCard: ConnectorToolCardData? = null,
+    val swarmCard: SwarmChatCardData? = null
 )
 
 enum class CameraLensFacing {
@@ -550,6 +569,10 @@ data class YunaUiState(
     val includeWebConnectorsInSearch: Boolean = true,
     val pendingConnectorCall: PendingConnectorCallPrompt? = null,
     val connectorsBusyId: String? = null,
+    val showConnectorDiagnosticsScreen: Boolean = false,
+    val connectorDiagnostics: Map<String, ConnectorDiagnosticReport> = emptyMap(),
+    val diagnosticRunningConnectorId: String? = null,
+    val diagnosticsRunningAll: Boolean = false,
     val streaming: StreamingState = StreamingState(),
     val musicStudio: MusicStudioState = MusicStudioState(),
     val showToolsSheet: Boolean = false,
@@ -574,5 +597,14 @@ data class YunaUiState(
     val snackMessage: String? = null,
     val snackActionLabel: String? = null,
     val quickDockTopIds: List<String> = listOf("timer", "memory", "reminders"),
-    val reactionBurstId: Long = 0L
+    val reactionBurstId: Long = 0L,
+    val selectedMainTab: MainTab = MainTab.YUNA,
+    val isDefaultAssistant: Boolean = false,
+    val assistContext: AssistContextSnapshot? = null,
+    val lifeGoals: List<LifeGoal> = emptyList(),
+    val inboxDrafts: List<InboxDraftItem> = emptyList(),
+    val aegis: AegisConfig = AegisConfig(),
+    val activeSwarm: SwarmRunState? = null,
+    val swarmHistory: List<SwarmRunState> = emptyList(),
+    val showMultiAgentSheet: Boolean = false
 )

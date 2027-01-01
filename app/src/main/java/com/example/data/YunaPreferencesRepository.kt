@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.ActionLogCategory
 import com.example.model.ActionLogEntry
+import com.example.model.AegisConfig
 import com.example.model.AiBrainMode
 import com.example.model.AiModelsState
 import com.example.model.AiProvider
@@ -24,7 +25,11 @@ import com.example.model.ConnectorToolSchema
 import com.example.model.DailyMood
 import com.example.model.DailyTask
 import com.example.model.GameStats
+import com.example.model.InboxDraftChannel
+import com.example.model.InboxDraftItem
 import com.example.model.LeadStage
+import com.example.model.LifeGoal
+import com.example.model.LifeGoalArea
 import com.example.model.MemoryRecord
 import com.example.model.MessageSender
 import com.example.model.MoodCheckInState
@@ -106,7 +111,12 @@ data class YunaStoredData(
     val prefer2dYuna: Boolean = false,
     val connectors: List<YunaConnector> = emptyList(),
     val includeWebConnectorsInSearch: Boolean = true,
-    val callAssistant: CallAssistantState = CallAssistantState()
+    val callAssistant: CallAssistantState = CallAssistantState(),
+    val lifeGoals: List<LifeGoal> = emptyList(),
+    val inboxDrafts: List<InboxDraftItem> = emptyList(),
+    val aegis: AegisConfig = AegisConfig(),
+    val seededMultiAgentSkill: Boolean = false,
+    val seededCreatorSkills: Boolean = false
 )
 
 class YunaPreferencesRepository(private val context: Context) {
@@ -168,6 +178,11 @@ class YunaPreferencesRepository(private val context: Context) {
         val CONNECTORS_META = stringPreferencesKey("connectors_meta_json")
         val INCLUDE_WEB_CONNECTORS = booleanPreferencesKey("include_web_connectors_in_search")
         val CALL_ASSISTANT_META = stringPreferencesKey("call_assistant_meta_json")
+        val LIFE_GOALS_JSON = stringPreferencesKey("life_goals_json")
+        val INBOX_DRAFTS_JSON = stringPreferencesKey("inbox_drafts_json")
+        val AEGIS_CONFIG_JSON = stringPreferencesKey("aegis_config_json")
+        val SEEDED_MULTI_AGENT_SKILL = booleanPreferencesKey("seeded_multi_agent_skill")
+        val SEEDED_CREATOR_SKILLS = booleanPreferencesKey("seeded_creator_skills")
     }
 
     val storedData: Flow<YunaStoredData> = context.yunaDataStore.data.map { prefs ->
@@ -230,7 +245,12 @@ class YunaPreferencesRepository(private val context: Context) {
             prefer2dYuna = prefs[Keys.PREFER_2D_YUNA] ?: false,
             connectors = decodeConnectors(prefs[Keys.CONNECTORS_META].orEmpty()),
             includeWebConnectorsInSearch = prefs[Keys.INCLUDE_WEB_CONNECTORS] ?: true,
-            callAssistant = decodeCallAssistant(prefs[Keys.CALL_ASSISTANT_META].orEmpty())
+            callAssistant = decodeCallAssistant(prefs[Keys.CALL_ASSISTANT_META].orEmpty()),
+            lifeGoals = decodeLifeGoals(prefs[Keys.LIFE_GOALS_JSON].orEmpty()),
+            inboxDrafts = decodeInboxDrafts(prefs[Keys.INBOX_DRAFTS_JSON].orEmpty()),
+            aegis = decodeAegisConfig(prefs[Keys.AEGIS_CONFIG_JSON].orEmpty()),
+            seededMultiAgentSkill = prefs[Keys.SEEDED_MULTI_AGENT_SKILL] ?: false,
+            seededCreatorSkills = prefs[Keys.SEEDED_CREATOR_SKILLS] ?: false
         )
     }
 
@@ -255,6 +275,36 @@ class YunaPreferencesRepository(private val context: Context) {
     suspend fun saveIncludeWebConnectors(enabled: Boolean) {
         context.yunaDataStore.edit { prefs ->
             prefs[Keys.INCLUDE_WEB_CONNECTORS] = enabled
+        }
+    }
+
+    suspend fun saveLifeGoals(goals: List<LifeGoal>) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.LIFE_GOALS_JSON] = encodeLifeGoals(goals.take(40))
+        }
+    }
+
+    suspend fun saveInboxDrafts(drafts: List<InboxDraftItem>) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.INBOX_DRAFTS_JSON] = encodeInboxDrafts(drafts.take(60))
+        }
+    }
+
+    suspend fun saveAegisConfig(config: AegisConfig) {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.AEGIS_CONFIG_JSON] = encodeAegisConfig(config)
+        }
+    }
+
+    suspend fun markMultiAgentSkillSeeded() {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.SEEDED_MULTI_AGENT_SKILL] = true
+        }
+    }
+
+    suspend fun markCreatorSkillsSeeded() {
+        context.yunaDataStore.edit { prefs ->
+            prefs[Keys.SEEDED_CREATOR_SKILLS] = true
         }
     }
 
@@ -604,6 +654,19 @@ class YunaPreferencesRepository(private val context: Context) {
                 msg.sourceFiles.forEach { srcArr.put(it) }
                 obj.put("sources", srcArr)
             }
+            msg.connectorCard?.let { card ->
+                obj.put(
+                    "connectorCard",
+                    JSONObject()
+                        .put("connectorId", card.connectorId)
+                        .put("connectorName", card.connectorName)
+                        .put("toolName", card.toolName)
+                        .put("argumentsJson", card.argumentsJson)
+                        .put("sourceUrl", card.sourceUrl)
+                        .put("outputText", card.outputText.take(4000))
+                        .put("isError", card.isError)
+                )
+            }
             array.put(obj)
         }
         return array.toString()
@@ -627,6 +690,18 @@ class YunaPreferencesRepository(private val context: Context) {
                             }
                         }
                     }
+                    val cardObj = obj.optJSONObject("connectorCard")
+                    val connectorCard = cardObj?.let {
+                        com.example.model.ConnectorToolCardData(
+                            connectorId = it.optString("connectorId"),
+                            connectorName = it.optString("connectorName"),
+                            toolName = it.optString("toolName"),
+                            argumentsJson = it.optString("argumentsJson", "{}"),
+                            sourceUrl = it.optString("sourceUrl"),
+                            outputText = it.optString("outputText"),
+                            isError = it.optBoolean("isError", false)
+                        )
+                    }
                     add(
                         ChatMessage(
                             id = obj.optString("id"),
@@ -634,8 +709,10 @@ class YunaPreferencesRepository(private val context: Context) {
                             text = obj.optString("text"),
                             timestampMs = obj.optLong("ts", System.currentTimeMillis()),
                             hasScreenAttachment = obj.optBoolean("screen", false),
+                            isError = connectorCard?.isError == true,
                             modelLabel = model,
-                            sourceFiles = sources
+                            sourceFiles = sources,
+                            connectorCard = connectorCard
                         )
                     )
                 }
@@ -764,6 +841,7 @@ class YunaPreferencesRepository(private val context: Context) {
             .put("fileName", state.onDevice.fileName)
             .put("filePath", state.onDevice.filePath)
             .put("fileSizeBytes", state.onDevice.fileSizeBytes)
+            .put("wifiOnlyDownloads", state.onDevice.wifiOnlyDownloads)
         return JSONObject()
             .put("quick", state.quickProvider.id)
             .put("hard", state.hardProvider.id)
@@ -800,7 +878,8 @@ class YunaPreferencesRepository(private val context: Context) {
             val onDevice = com.example.model.OnDeviceModelState(
                 fileName = odObj?.optString("fileName").orEmpty(),
                 filePath = odObj?.optString("filePath").orEmpty(),
-                fileSizeBytes = odObj?.optLong("fileSizeBytes", 0L)?.coerceAtLeast(0L) ?: 0L
+                fileSizeBytes = odObj?.optLong("fileSizeBytes", 0L)?.coerceAtLeast(0L) ?: 0L,
+                wifiOnlyDownloads = odObj?.optBoolean("wifiOnlyDownloads", true) ?: true
             )
             AiModelsState(
                 quickProvider = quick,
@@ -1267,5 +1346,116 @@ class YunaPreferencesRepository(private val context: Context) {
                 }
             }
         }.getOrDefault(emptyList())
+    }
+
+    private fun encodeLifeGoals(goals: List<LifeGoal>): String {
+        val arr = JSONArray()
+        goals.forEach { g ->
+            arr.put(
+                JSONObject()
+                    .put("id", g.id)
+                    .put("title", g.title.take(160))
+                    .put("area", g.area.id)
+                    .put("nextStep", g.nextStep.take(200))
+                    .put("progress", g.progressPercent.coerceIn(0, 100))
+                    .put("active", g.isActive)
+                    .put("ts", g.updatedAtMs)
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeLifeGoals(json: String): List<LifeGoal> {
+        if (json.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(json)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val title = o.optString("title").trim()
+                    if (title.isBlank()) continue
+                    add(
+                        LifeGoal(
+                            id = o.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
+                            title = title,
+                            area = LifeGoalArea.fromId(o.optString("area")),
+                            nextStep = o.optString("nextStep"),
+                            progressPercent = o.optInt("progress", 0).coerceIn(0, 100),
+                            isActive = o.optBoolean("active", true),
+                            updatedAtMs = o.optLong("ts", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeInboxDrafts(drafts: List<InboxDraftItem>): String {
+        val arr = JSONArray()
+        drafts.forEach { d ->
+            arr.put(
+                JSONObject()
+                    .put("id", d.id)
+                    .put("channel", d.channel.id)
+                    .put("recipient", d.recipient.take(100))
+                    .put("handle", d.recipientHandle.take(120))
+                    .put("subject", d.subject.take(160))
+                    .put("body", d.body.take(1500))
+                    .put("ts", d.createdAtMs)
+                    .put("opened", d.isSentOpened)
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeInboxDrafts(json: String): List<InboxDraftItem> {
+        if (json.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(json)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val recipient = o.optString("recipient").trim()
+                    val body = o.optString("body").trim()
+                    if (recipient.isBlank() && body.isBlank()) continue
+                    val channel = InboxDraftChannel.entries.firstOrNull {
+                        it.id.equals(o.optString("channel"), ignoreCase = true)
+                    } ?: InboxDraftChannel.SMS
+                    add(
+                        InboxDraftItem(
+                            id = o.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
+                            channel = channel,
+                            recipient = recipient.ifBlank { "Draft" },
+                            recipientHandle = o.optString("handle"),
+                            subject = o.optString("subject"),
+                            body = body,
+                            createdAtMs = o.optLong("ts", System.currentTimeMillis()),
+                            isSentOpened = o.optBoolean("opened", false)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeAegisConfig(config: AegisConfig): String =
+        JSONObject()
+            .put("firewall", config.firewallEnabled)
+            .put("scanUntrusted", config.scanUntrustedData)
+            .put("strictSandbox", config.strictAgentSandbox)
+            .put("blockedCount", config.threatsBlockedCount.coerceAtLeast(0))
+            .toString()
+
+    private fun decodeAegisConfig(json: String): AegisConfig {
+        if (json.isBlank()) return AegisConfig()
+        return runCatching {
+            val o = JSONObject(json)
+            AegisConfig(
+                firewallEnabled = o.optBoolean("firewall", true),
+                scanUntrustedData = o.optBoolean("scanUntrusted", true),
+                strictAgentSandbox = o.optBoolean("strictSandbox", true),
+                threatsBlockedCount = o.optInt("blockedCount", 0).coerceAtLeast(0)
+            )
+        }.getOrDefault(AegisConfig())
     }
 }

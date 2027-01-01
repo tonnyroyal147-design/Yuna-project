@@ -5,10 +5,12 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -22,7 +24,9 @@ enum class SettingsShortcutTarget {
     PAGE_SYNC,
     PAGE_APP,
     OPEN_VOICE,
-    OPEN_MEMORY
+    OPEN_MEMORY,
+    OPEN_CONNECTOR_DIAGNOSTICS,
+    OPEN_MULTI_AGENT_AEGIS
 }
 
 data class SettingsSearchEntry(
@@ -91,12 +95,52 @@ object YunaSettingsCatalog {
         SettingsSearchEntry(
             id = "capabilities",
             title = "Capabilities & AI",
-            subtitle = "AI models, Hands mode, Call Assistant, streaming, music",
+            subtitle = "AI models, Digital Assistant, Hands mode, Call Assistant",
             categoryLabel = "Tools & System",
-            keywords = "capabilities ai models gemini offline private hands mode call assistant screening streaming music accessibility widget",
+            keywords = "capabilities ai models gemini offline private hands mode call assistant digital assistant screening streaming music accessibility widget",
             icon = Icons.Rounded.Tune,
             target = SettingsShortcutTarget.PAGE_CAPABILITIES,
             testTag = "settings_search_result_capabilities"
+        ),
+        SettingsSearchEntry(
+            id = "digital_assistant",
+            title = "Default Digital Assistant",
+            subtitle = "Set Yuna as your phone assistant button & screen helper",
+            categoryLabel = "Tools & System",
+            keywords = "digital assistant default assist role gesture power button voice input screen context",
+            icon = Icons.Rounded.AutoAwesome,
+            target = SettingsShortcutTarget.PAGE_CAPABILITIES,
+            testTag = "settings_search_result_digital_assistant"
+        ),
+        SettingsSearchEntry(
+            id = "life_goals",
+            title = "LifeOS Goals & Focus",
+            subtitle = "Active goals, areas, and next steps shared with Yuna",
+            categoryLabel = "Voice & Memory",
+            keywords = "lifeos goals missions focus targets progress career learning health",
+            icon = Icons.Rounded.Psychology,
+            target = SettingsShortcutTarget.OPEN_MEMORY,
+            testTag = "settings_search_result_life_goals"
+        ),
+        SettingsSearchEntry(
+            id = "mcp_connector_diagnostics",
+            title = "MCP & Connector Diagnostics",
+            subtitle = "Test endpoints, verify live payloads & latency",
+            categoryLabel = "Tools & System",
+            keywords = "mcp connector diagnostics test latency payload endpoint json rpc ping verify server",
+            icon = Icons.Rounded.NetworkCheck,
+            target = SettingsShortcutTarget.OPEN_CONNECTOR_DIAGNOSTICS,
+            testTag = "settings_search_result_connector_diagnostics"
+        ),
+        SettingsSearchEntry(
+            id = "aegis_swarm",
+            title = "Aegis Shield & Multi-Agent Swarm",
+            subtitle = "Parallel agent delegation + prompt-injection firewall",
+            categoryLabel = "Tools & System",
+            keywords = "aegis firewall security injection swarm multi agent parallel delegation scout analyst builder",
+            icon = Icons.Rounded.Shield,
+            target = SettingsShortcutTarget.OPEN_MULTI_AGENT_AEGIS,
+            testTag = "settings_search_result_aegis_swarm"
         ),
         SettingsSearchEntry(
             id = "floating",

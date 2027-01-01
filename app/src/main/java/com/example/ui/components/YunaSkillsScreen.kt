@@ -27,9 +27,12 @@ import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.PanTool
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.UploadFile
+import com.example.model.BuiltInSkillPresets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -78,6 +81,10 @@ fun YunaSkillsScreen(
     onToggleSkillEnabled: (String, Boolean) -> Unit,
     onDeleteSkill: (String) -> Unit,
     onRunSkill: (YunaSkill) -> Unit,
+    onOpenMultiAgentSheet: () -> Unit = {},
+    onInstallMultiAgentSkill: () -> Unit = {},
+    onInstallCreatorSkills: () -> Unit = {},
+    onOpenHandsMode: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -150,6 +157,112 @@ fun YunaSkillsScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer
                     )
+                }
+            }
+
+            val hasSwarmPreset = skills.any { it.id == BuiltInSkillPresets.MULTI_AGENT_SWARM_ID }
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("skills_multi_agent_banner")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Groups,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Multi-Agent Swarm + Aegis",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (hasSwarmPreset) {
+                                "Say \"swarm <task>\" or launch parallel agents here"
+                            } else {
+                                "Add parallel Scout, Analyst, Builder & Aegis agents"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            if (hasSwarmPreset) {
+                                onDismiss()
+                                onOpenMultiAgentSheet()
+                            } else {
+                                onInstallMultiAgentSkill()
+                            }
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("skills_multi_agent_action")
+                    ) {
+                        Text(if (hasSwarmPreset) "Open Hub" else "Install", maxLines = 1)
+                    }
+                }
+            }
+
+            val hasCreatorPreset = skills.any { it.id == BuiltInSkillPresets.CREATOR_STUDIO_SKILL_ID }
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("skills_creator_banner")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PanTool,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.tertiary
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Creator Studio & Skydive",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (hasCreatorPreset) {
+                                "Say \"hands: edit video\" or tap Quick Ball to control"
+                            } else {
+                                "Install Video Editing, Music & Screen Learner skills"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            if (hasCreatorPreset) {
+                                onDismiss()
+                                onOpenHandsMode()
+                            } else {
+                                onInstallCreatorSkills()
+                            }
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("skills_creator_action")
+                    ) {
+                        Text(if (hasCreatorPreset) "Hands Mode" else "Install", maxLines = 1)
+                    }
                 }
             }
 
