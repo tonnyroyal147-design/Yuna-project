@@ -9,6 +9,7 @@ import com.example.model.MessageSender
 import com.example.model.YunaClockContext
 import com.example.model.YunaExpression
 import com.example.model.YunaMemory
+import com.example.model.YunaMemoryAwareResponse
 import com.example.model.YunaMode
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
@@ -64,11 +65,9 @@ class YunaAiRepository {
         builder.append("Active mode instruction: ").append(mode.promptGuidance).append(' ')
         builder.append(YunaClockContext.MASTER_SAFETY_RULES).append(' ')
         builder.append(YunaClockContext.formatCurrentLine())
-        if (memory.userName.isNotBlank()) {
-            builder.append(" The user prefers to be called ").append(memory.userName.trim()).append(".")
-        }
-        if (memory.preferences.isNotBlank()) {
-            builder.append(" Saved local preferences: ").append(memory.preferences.trim()).append(".")
+        val memoryAwareContext = YunaMemoryAwareResponse.buildContext(memory)
+        if (memoryAwareContext.isNotBlank()) {
+            builder.append(" ").append(memoryAwareContext)
         }
         return content { text(builder.toString()) }
     }

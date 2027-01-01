@@ -669,6 +669,12 @@ fun YunaScreen(
             onForgetMe = settings.onForgetMe,
             onOpenHandsMode = settings.onOpenHandsMode,
             onOpenMemory = library.onOpenMemory,
+            onTogglePrivateMode = ai.onTogglePrivateMode,
+            onToggleConnector = tools.onToggleConnector,
+            onOpenConnectors = {
+                settings.onCloseSettings()
+                tools.onOpenTools()
+            },
             onToggleUse2dYuna = settings.onToggleUse2dYuna,
             updateActions = settings.updateActions
         )
