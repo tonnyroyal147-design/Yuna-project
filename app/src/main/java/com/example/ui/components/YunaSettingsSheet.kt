@@ -55,6 +55,9 @@ import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Widgets
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -120,7 +123,10 @@ enum class SettingsPage(val title: String) {
     CAPABILITIES("Capabilities"),
     FLOATING("Floating ball"),
     SYNC("Sync and data"),
-    APP("App and updates")
+    APP("App and updates"),
+    PRIVACY("Privacy and security"),
+    NOTIFICATIONS("Notifications"),
+    CONNECTORS("Connectors")
 }
 
 @Composable
@@ -195,6 +201,9 @@ fun YunaSettingsSheet(
     onForgetMe: () -> Unit,
     onOpenMemory: () -> Unit = {},
     onOpenHandsMode: () -> Unit = {},
+    onTogglePrivateMode: (Boolean) -> Unit = {},
+    onToggleConnector: (String, Boolean) -> Unit = { _, _ -> },
+    onOpenConnectors: () -> Unit = {},
     onToggleUse2dYuna: (Boolean) -> Unit = {},
     updateActions: YunaUpdateActions = YunaUpdateActions(),
     initialPage: SettingsPage = SettingsPage.HOME
@@ -296,6 +305,11 @@ fun YunaSettingsSheet(
             if (page == SettingsPage.HOME) {
                 SettingsMenuCard {
                     SettingsMenuRow(Icons.Rounded.Person, "Account", "settings_page_account") { page = SettingsPage.ACCOUNT }
+                }
+                SettingsMenuCard {
+                    SettingsMenuRow(Icons.Rounded.Security, "Privacy and security", "settings_page_privacy") { page = SettingsPage.PRIVACY }
+                    SettingsMenuRow(Icons.Rounded.Notifications, "Notifications", "settings_page_notifications") { page = SettingsPage.NOTIFICATIONS }
+                    SettingsMenuRow(Icons.Rounded.Extension, "Connectors", "settings_page_connectors") { page = SettingsPage.CONNECTORS }
                 }
                 SettingsMenuCard {
                     SettingsMenuRow(Icons.Rounded.Palette, "Appearance", "settings_page_appearance") { page = SettingsPage.APPEARANCE }
@@ -748,6 +762,63 @@ fun YunaSettingsSheet(
                     onClimbObjectsChange = onClimbObjectsChange,
                     onOpenAccessibilitySettings = onOpenAccessibilitySettings
                 )
+            }
+            if (page == SettingsPage.PRIVACY) {
+                SettingsMenuCard {
+                    SettingsMenuRow(
+                        Icons.Rounded.Security,
+                        if (state.aiModels.privateModeEnabled) "Turn private mode off" else "Turn private mode on",
+                        "settings_privacy_private_mode",
+                        { onTogglePrivateMode(!state.aiModels.privateModeEnabled) }
+                    )
+                }
+                Text(
+                    text = "Private mode blocks cloud AI, screen uploads, web search, and connector traffic. Offline mode keeps processing on device.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                SettingsMenuCard {
+                    SettingsMenuRow(Icons.Rounded.DeleteOutline, "Clear chat history", "settings_privacy_clear_chat", onClearChat)
+                    SettingsMenuRow(Icons.Rounded.DeleteOutline, "Forget me", "settings_privacy_forget_me", onForgetMe)
+                }
+            }
+            if (page == SettingsPage.NOTIFICATIONS) {
+                SettingsMenuCard {
+                    SettingsMenuRow(Icons.Rounded.Notifications, "Open system notification settings", "settings_notifications_system", onOpenAppSettings)
+                }
+                Text(
+                    text = "${state.reminders.count { it.enabled }} active reminder(s). Yuna also uses heads-up notifications for alarms and reminders.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (page == SettingsPage.CONNECTORS) {
+                SettingsMenuCard {
+                    SettingsMenuRow(Icons.Rounded.Extension, "Manage connectors", "settings_connectors_manage", onOpenConnectors)
+                    val enabledCount = state.connectors.count { it.isEnabled }
+                    SettingsMenuRow(
+                        Icons.Rounded.Extension,
+                        "$enabledCount of ${state.connectors.size} connectors enabled",
+                        "settings_connectors_summary",
+                        {}
+                    )
+                }
+                state.connectors.forEach { connector ->
+                    SettingsMenuCard {
+                        SettingsMenuRow(
+                            Icons.Rounded.Extension,
+                            "${if (connector.isEnabled) "Disable" else "Enable"} ${connector.name}",
+                            "settings_connector_${connector.id}",
+                            { onToggleConnector(connector.id, !connector.isEnabled) }
+                        )
+                        Text(
+                            text = connector.lastStatus.ifBlank { "Not tested yet" },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
+                        )
+                    }
+                }
             }
             if (page == SettingsPage.SYNC) {
                 // GROUP 5: Sync & Data

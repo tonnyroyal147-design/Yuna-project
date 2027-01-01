@@ -16,6 +16,18 @@ private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
+object AppCheckSafeguards {
+    private val DEBUG_TOKEN_REGEX = Regex("^[A-Za-z0-9_-]{16,128}$")
+
+    fun normalizeDebugToken(raw: String?): String? {
+        val token = raw?.trim().orEmpty()
+        return token.takeIf { DEBUG_TOKEN_REGEX.matches(it) }
+    }
+
+    fun canInstallDebugProvider(isDebugBuild: Boolean, debugToken: String?): Boolean =
+        isDebugBuild && normalizeDebugToken(debugToken) != null
+}
+
 /**
  * Configures Firebase App Check before Compose UI, ViewModels, or any Firebase call.
  * Uses synchronous commit() for debug tokens to avoid attestation race conditions.
@@ -27,8 +39,10 @@ fun configureAppCheck(context: Context, intent: Intent?) {
         }
 
         if (BuildConfig.DEBUG) {
-            val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
-            if (!debugToken.isNullOrEmpty()) {
+            val debugToken = AppCheckSafeguards.normalizeDebugToken(
+                intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
+            )
+            if (debugToken != null) {
                 val persistenceKey = FirebaseApp.getInstance().persistenceKey
                 val prefs = context.getSharedPreferences(
                     "$DEBUG_STORE_PREFIX$persistenceKey",

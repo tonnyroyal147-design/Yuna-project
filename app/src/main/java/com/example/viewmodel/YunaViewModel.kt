@@ -135,7 +135,8 @@ import com.example.model.YunaOutfit
 import com.example.model.YunaReminder
 import com.example.model.YunaRoom
 import com.example.model.YunaTouchZone
-import com.example.model.YunaToolCommandParser
+import com.example.model.YunaIntentKind
+import com.example.model.YunaIntentPlanner
 import com.example.model.YunaUiState
 import com.example.tools.YunaToolsExecutor
 import com.example.R
@@ -1004,7 +1005,14 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         // Stage 6: Natural-language tool commands (safe drafts — user always presses Send/Call)
-        val toolIntent = if (currentAtt == null) YunaToolCommandParser.parse(text) else null
+        val intentPlan = YunaIntentPlanner.plan(
+            rawMessage = text,
+            memory = stateBefore.memory,
+            enabledConnectorCount = stateBefore.connectors.count { it.isEnabled }
+        )
+        val toolIntent = if (currentAtt == null && intentPlan.kind == YunaIntentKind.TOOL) {
+            intentPlan.toolIntent
+        } else null
         if (toolIntent != null) {
             if (isLocked) {
                 val guardMsg = "Please unlock your phone before using that tool."
