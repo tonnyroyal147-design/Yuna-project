@@ -446,7 +446,6 @@ fun YunaChatPanel(
                     liveCameraActive = state.liveCamera.isActive,
                     liveCameraLens = state.liveCamera.lensFacing,
                     isSharingScreen = state.isSharingScreen,
-                    activeConnectorsCount = state.connectors.count { it.isEnabled },
                     onStartFrontCamera = onStartFrontCamera,
                     onStartBackCamera = onStartBackCamera,
                     onPickPhoto = onPickPhoto,
@@ -1371,7 +1370,6 @@ private fun ChatPlusMenuTray(
     liveCameraActive: Boolean,
     liveCameraLens: CameraLensFacing,
     isSharingScreen: Boolean,
-    activeConnectorsCount: Int,
     onStartFrontCamera: () -> Unit,
     onStartBackCamera: () -> Unit,
     onPickPhoto: () -> Unit,
@@ -1417,84 +1415,6 @@ private fun ChatPlusMenuTray(
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = stringResource(R.string.plus_menu_close_cd),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-
-            // Prominent Connectors entry directly visible without scrolling
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = if (activeConnectorsCount > 0) {
-                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                } else {
-                    MaterialTheme.colorScheme.surface
-                },
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (activeConnectorsCount > 0) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                    } else {
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                    }
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable(onClick = onOpenTools)
-                    .testTag("plus_connectors")
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Extension,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.plus_action_connectors),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = if (activeConnectorsCount > 0) {
-                                "$activeConnectorsCount active · Tap to manage"
-                            } else {
-                                stringResource(R.string.plus_action_connectors_sub)
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    if (activeConnectorsCount > 0) {
-                        LiveStatusPill(
-                            text = "$activeConnectorsCount",
-                            accentColor = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
                     )

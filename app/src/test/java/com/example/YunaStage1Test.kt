@@ -6,6 +6,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -58,7 +59,7 @@ class YunaStage1Test {
     }
 
     @Test
-    fun quickDockMenu_isGroupedIntoTalkToolsLooksSettings() {
+    fun quickDockMenu_isCompactAndExpandableByCategory() {
         var settingsClicked = false
         var briefingClicked = false
         composeRule.setContent {
@@ -89,15 +90,18 @@ class YunaStage1Test {
         }
 
         composeRule.onNodeWithTag("dock_more_button").performClick()
-        composeRule.onNodeWithTag("menu_group_talk").assertIsDisplayed()
         composeRule.onNodeWithTag("menu_group_tools").assertIsDisplayed()
-        composeRule.onNodeWithTag("menu_group_looks").assertIsDisplayed()
         composeRule.onNodeWithTag("menu_group_settings").assertIsDisplayed()
+        composeRule.onNodeWithTag("menu_group_account").assertIsDisplayed()
+        composeRule.onNodeWithTag("menu_group_more").assertIsDisplayed()
+        composeRule.onNodeWithTag("menu_item_briefing").assertDoesNotExist()
 
+        composeRule.onNodeWithTag("menu_group_more").performClick()
         composeRule.onNodeWithTag("menu_item_briefing").performClick()
         assertTrue(briefingClicked)
 
         composeRule.onNodeWithTag("dock_more_button").performClick()
+        composeRule.onNodeWithTag("menu_group_settings").performClick()
         composeRule.onNodeWithTag("menu_item_settings").performClick()
         assertTrue(settingsClicked)
     }

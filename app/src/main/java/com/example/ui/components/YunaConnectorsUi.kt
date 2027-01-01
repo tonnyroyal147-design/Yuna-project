@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -349,11 +350,8 @@ fun WebConnectorsStrip(
     connectors: List<YunaConnector>,
     includeWebConnectors: Boolean,
     isPrivateOrOffline: Boolean,
-    onToggleIncludeWebConnectors: (Boolean) -> Unit,
-    onSaveConnector: (connector: YunaConnector, rawToken: String?, clearToken: Boolean) -> Unit,
-    onToggleConnector: (String, Boolean) -> Unit
+    onToggleIncludeWebConnectors: (Boolean) -> Unit
 ) {
-    var showAddWebDialog by remember { mutableStateOf(false) }
     val webCapable = connectors.filter {
         it.kind == ConnectorKind.WEB_ENDPOINT || it.kind == ConnectorKind.MCP_REMOTE
     }
@@ -403,39 +401,27 @@ fun WebConnectorsStrip(
                     .horizontalScroll(rememberScrollState())
             ) {
                 webCapable.forEach { conn ->
-                    FilterChip(
-                        selected = conn.isEnabled && includeWebConnectors,
-                        onClick = { onToggleConnector(conn.id, !conn.isEnabled) },
-                        label = {
-                            Text(
-                                text = "${conn.kind.shortBadge}: ${conn.name}",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                    Surface(
+                        shape = CircleShape,
+                        color = if (conn.isEnabled && includeWebConnectors) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
                         },
                         modifier = Modifier.testTag("web_connector_chip_${conn.id}")
-                    )
-                }
-                FilledTonalButton(
-                    onClick = { showAddWebDialog = true },
-                    modifier = Modifier.testTag("web_add_connector_button")
-                ) {
-                    Text(stringResource(R.string.connectors_web_add_short))
+                    ) {
+                        Text(
+                            text = "${conn.kind.shortBadge}: ${conn.name} · ${conn.lastStatus.ifBlank { "Saved" }}",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                        )
+                    }
                 }
             }
         }
-    }
-
-    if (showAddWebDialog) {
-        ConnectorEditorDialog(
-            initial = null,
-            defaultKind = ConnectorKind.WEB_ENDPOINT,
-            onDismiss = { showAddWebDialog = false },
-            onSave = { conn, rawTok, clearTok ->
-                onSaveConnector(conn, rawTok, clearTok)
-                showAddWebDialog = false
-            }
-        )
     }
 }
 

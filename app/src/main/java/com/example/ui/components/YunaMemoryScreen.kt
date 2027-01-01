@@ -64,6 +64,8 @@ private fun classifyMemoryBucket(category: String): String {
         c.contains("name") || c.contains("profile") || c.contains("bio") ||
             c.contains("identity") || c.contains("pref") || c.contains("like") ||
             c.contains("about") -> "Profile"
+        c.contains("project") || c.contains("ongoing") || c.contains("task") ||
+            c.contains("goal") || c.contains("deadline") -> "Projects"
         c.contains("topic") || c.contains("interest") || c.contains("hobby") ||
             c.contains("game") || c.contains("study") || c.contains("learn") ||
             c.contains("music") || c.contains("tech") -> "Topics"
@@ -105,6 +107,7 @@ fun YunaMemoryScreen(
     val grouped = remember(filtered) {
         val map = linkedMapOf(
             "Profile" to mutableListOf<MemoryRecord>(),
+            "Projects" to mutableListOf<MemoryRecord>(),
             "Topics" to mutableListOf<MemoryRecord>(),
             "Areas" to mutableListOf<MemoryRecord>()
         )

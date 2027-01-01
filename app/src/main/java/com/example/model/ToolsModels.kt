@@ -39,7 +39,7 @@ data class ActionLogEntry(
 }
 
 object ActionLogSanitizer {
-    private val SECRET_PATTERNS = listOf(
+    val SECRET_PATTERNS = listOf(
         Regex("(?i)(api[_-]?key|token|password|passwd|pin|otp|passcode|cvv|card\\s*number|iban|routing)\\s*[:=]?\\s*\\S+"),
         Regex("\\bAIza[0-9A-Za-z_-]{20,}\\b"),
         Regex("\\bsk-[0-9A-Za-z_-]{16,}\\b"),

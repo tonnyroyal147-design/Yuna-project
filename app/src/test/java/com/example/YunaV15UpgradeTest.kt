@@ -6,6 +6,7 @@ import com.example.model.YunaIntentPlanner
 import com.example.model.YunaMemory
 import com.example.model.YunaMemoryAwareResponse
 import com.example.model.YunaToolSelection
+import com.example.model.YunaTaskPlanner
 import com.example.model.ParsedToolIntent
 import com.example.ui.components.SettingsPage
 import org.junit.Assert.assertEquals
@@ -52,6 +53,16 @@ class YunaV15UpgradeTest {
         )
         assertTrue(context.contains("preferred name=Alex"))
         assertTrue(context.contains("Android"))
+    }
+
+    @Test
+    fun taskPlannerProducesConfirmationAndRecoverySteps() {
+        val connectorPlan = YunaTaskPlanner.plan("check github in my connected tools")
+        assertTrue(connectorPlan.any { it.requiresConfirmation })
+        assertTrue(connectorPlan.any { it.title.contains("once") })
+
+        val chatPlan = YunaTaskPlanner.plan("tell me a short joke")
+        assertTrue(chatPlan.isNotEmpty())
     }
 
     @Test

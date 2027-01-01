@@ -2,6 +2,7 @@ package com.example
 
 import android.app.Application
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -15,6 +16,7 @@ import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.ConnectorClient
 import com.example.model.ConnectorKind
+import com.example.model.ConnectorCatalog
 import com.example.model.ConnectorPromptProtocol
 import com.example.model.ConnectorSecurity
 import com.example.model.ConnectorToolSchema
@@ -78,6 +80,30 @@ class YunaConnectorsTest {
         blockedUrls.forEach { bad ->
             assertTrue("Expected blocked URL: $bad", ConnectorSecurity.validateHttpsEndpoint(bad).isFailure)
         }
+        assertTrue(ConnectorSecurity.isRedirectStatus(302))
+        assertFalse(ConnectorSecurity.isRedirectStatus(200))
+    }
+
+    @Test
+    fun connectorCatalog_deduplicatesByIdAndKeepsLatestSavedConfiguration() {
+        val original = YunaConnector(
+            id = "conn_shared",
+            name = "Old name",
+            endpointUrl = "https://old.example.com/mcp"
+        )
+        val updated = original.copy(
+            name = "Updated name",
+            endpointUrl = "https://new.example.com/mcp"
+        )
+        val unique = YunaConnector(
+            id = "conn_other",
+            name = "Other",
+            endpointUrl = "https://other.example.com/mcp"
+        )
+
+        val result = ConnectorCatalog.deduplicateById(listOf(original, unique, updated))
+
+        assertEquals(listOf(updated, unique), result)
     }
 
     @Test
@@ -216,7 +242,7 @@ class YunaConnectorsTest {
     }
 
     @Test
-    fun chatPlusMenu_connectorsTileOpensTools() {
+    fun chatPlusMenu_hasNoDuplicateConnectorManagementEntry() {
         var opened = false
         composeRule.setContent {
             YunaTheme {
@@ -255,7 +281,8 @@ class YunaConnectorsTest {
                 )
             }
         }
-        composeRule.onNodeWithTag("plus_connectors").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("plus_connectors").assertDoesNotExist()
+        composeRule.onNodeWithTag("plus_tools").assertIsDisplayed().performClick()
         assertTrue(opened)
     }
 

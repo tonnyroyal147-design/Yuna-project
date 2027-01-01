@@ -262,6 +262,7 @@ fun YunaScreen(
                                 onOpenKnowledge = library.onOpenKnowledge,
                                 onOpenSkills = library.onOpenSkills,
                                 onOpenIdeaLab = library.onOpenIdeaLab,
+                                onOpenAiModels = ai.onOpenAiModels,
                                 onToggleMotionPanel = avatar.onToggleMotionPanel,
                                 onToggleSleep = avatar.onToggleSleep,
                                 onPopOutClick = settings.onPopOutClick,
@@ -429,6 +430,7 @@ fun YunaScreen(
                                 onOpenKnowledge = library.onOpenKnowledge,
                                 onOpenSkills = library.onOpenSkills,
                                 onOpenIdeaLab = library.onOpenIdeaLab,
+                                onOpenAiModels = ai.onOpenAiModels,
                                 onToggleMotionPanel = avatar.onToggleMotionPanel,
                                 onToggleSleep = avatar.onToggleSleep,
                                 onPopOutClick = settings.onPopOutClick,
@@ -670,7 +672,6 @@ fun YunaScreen(
             onOpenHandsMode = settings.onOpenHandsMode,
             onOpenMemory = library.onOpenMemory,
             onTogglePrivateMode = ai.onTogglePrivateMode,
-            onToggleConnector = tools.onToggleConnector,
             onOpenConnectors = {
                 settings.onCloseSettings()
                 tools.onOpenTools()

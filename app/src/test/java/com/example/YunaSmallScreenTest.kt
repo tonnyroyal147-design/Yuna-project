@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -216,41 +217,39 @@ class YunaSmallScreenTest {
         assertEquals(0, composeRule.onAllNodesWithTag("settings_button").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("mic_button").fetchSemanticsNodes().size)
 
-        // Open labelled "More" menu
+        // Open the compact categorized More sheet.
         composeRule.onNodeWithTag("dock_more_button").performClick()
         pump(300L)
-        composeRule.onNodeWithTag("menu_group_talk").assertExists()
+        composeRule.onNodeWithTag("dock_more_menu").assertExists()
         composeRule.onNodeWithTag("menu_group_tools").assertExists()
-        composeRule.onNodeWithTag("menu_group_looks").assertExists()
         composeRule.onNodeWithTag("menu_group_settings").assertExists()
-        composeRule.onNodeWithTag("menu_item_hands_free").assertIsDisplayed()
-        composeRule.onNodeWithTag("menu_item_mood").assertIsDisplayed()
-        composeRule.onNodeWithTag("menu_item_room").assertExists()
-        composeRule.onNodeWithTag("menu_item_timer").assertExists()
-        composeRule.onNodeWithTag("menu_item_reminders").assertExists()
-        composeRule.onNodeWithTag("menu_item_motion").assertExists()
-        composeRule.onNodeWithTag("menu_item_sleep").assertExists()
-        composeRule.onNodeWithTag("menu_item_pop_out").assertExists()
-        composeRule.onNodeWithTag("menu_item_settings").assertExists()
+        composeRule.onNodeWithTag("menu_group_account").assertExists()
+        composeRule.onNodeWithTag("menu_group_more").assertExists()
+        composeRule.onNodeWithTag("menu_item_settings").assertDoesNotExist()
 
-        // Scroll menu down to reveal lower sections and tap Settings
+        // Expanded categories remain scrollable and actions retain their behavior.
+        composeRule.onNodeWithTag("menu_group_more").performSemanticsAction(SemanticsActions.OnClick)
+        pump(250L)
         composeRule.onNodeWithTag("dock_more_menu").performTouchInput {
             swipeUp(startY = bottom * 0.85f, endY = bottom * 0.15f)
             swipeUp(startY = bottom * 0.85f, endY = bottom * 0.15f)
         }
         pump(300L)
-        composeRule.onNodeWithTag("menu_item_settings").assertExists()
         composeRule.onNodeWithTag("menu_item_motion").performSemanticsAction(SemanticsActions.OnClick)
         pump(200L)
         assertTrue(motionOpened)
 
         composeRule.onNodeWithTag("dock_more_button").performClick()
         pump(200L)
+        composeRule.onNodeWithTag("menu_group_more").performSemanticsAction(SemanticsActions.OnClick)
+        pump(200L)
         composeRule.onNodeWithTag("menu_item_sleep").performSemanticsAction(SemanticsActions.OnClick)
         pump(200L)
         assertTrue(sleepToggled)
 
         composeRule.onNodeWithTag("dock_more_button").performClick()
+        pump(200L)
+        composeRule.onNodeWithTag("menu_group_settings").performSemanticsAction(SemanticsActions.OnClick)
         pump(200L)
         composeRule.onNodeWithTag("menu_item_settings").performSemanticsAction(SemanticsActions.OnClick)
         pump(200L)

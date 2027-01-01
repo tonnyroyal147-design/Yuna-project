@@ -64,6 +64,7 @@ import com.example.model.ChatMessage
 import com.example.model.ChatToneAnalyzer
 import com.example.model.ChattyModeController
 import com.example.model.ConnectorCallResult
+import com.example.model.ConnectorCatalog
 import com.example.model.ConnectorKind
 import com.example.model.ConnectorPromptProtocol
 import com.example.model.ConnectorSecurity
@@ -6495,6 +6496,10 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
     fun addMemoryRecord(text: String, category: String) {
         val clean = text.trim().take(240)
         if (clean.isBlank()) return
+        if (ActionLogSanitizer.SECRET_PATTERNS.any { it.containsMatchIn(clean) }) {
+            showSnack("Passwords, API keys and payment details should not be saved as memories.")
+            return
+        }
         val record = MemoryRecord(
             text = clean,
             source = "Manual",
@@ -6524,6 +6529,10 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
     fun editMemoryRecord(id: String, newText: String, newCategory: String) {
         val clean = newText.trim().take(240)
         if (clean.isBlank()) return
+        if (ActionLogSanitizer.SECRET_PATTERNS.any { it.containsMatchIn(clean) }) {
+            showSnack("Passwords, API keys and payment details should not be saved as memories.")
+            return
+        }
         val before = _uiState.value.memoryRecords.firstOrNull { it.id == id }
         if (before != null) forgetFromProfile(before.text, clean)
         val updated = _uiState.value.memoryRecords.map { rec ->
@@ -7558,6 +7567,10 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
             showSnack("Enter a connector name.")
             return
         }
+        if (rawToken?.any { it.code < 32 || it.code == 127 } == true) {
+            showSnack("Connector token contains unsupported control characters.")
+            return
+        }
         val hasTokenAfter = when {
             clearToken -> {
                 runCatching { aiKeyStore.deleteNamedKey("connector_${connector.id}") }
@@ -7578,17 +7591,17 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
             name = cleanName,
             endpointUrl = safeUrl,
             authHeaderName = ConnectorSecurity.sanitizeHeaderName(connector.authHeaderName),
-            authPrefix = connector.authPrefix.trim().take(24),
+            authPrefix = ConnectorSecurity.sanitizeAuthPrefix(connector.authPrefix),
             hasToken = hasTokenAfter,
             lastStatus = if (connector.lastStatus.isBlank()) "Saved — tap Sync tools to verify" else connector.lastStatus
         )
-        val updated = _uiState.value.connectors.let { current ->
+        val updated = ConnectorCatalog.deduplicateById(_uiState.value.connectors.let { current ->
             if (current.any { it.id == normalized.id }) {
                 current.map { if (it.id == normalized.id) normalized else it }
             } else {
                 current + normalized
             }
-        }
+        })
         _uiState.update { it.copy(connectors = updated) }
         viewModelScope.launch { prefsRepo.saveConnectors(updated) }
         logAction(ActionLogCategory.CONNECTOR, "Saved connector", "${normalized.name} (${normalized.kind.shortBadge})")
@@ -7645,6 +7658,7 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
     fun testConnector(id: String) {
         val state = _uiState.value
         val conn = state.connectors.firstOrNull { it.id == id } ?: return
+        if (state.connectorsBusyId != null) return
         if (state.aiModels.privateModeEnabled || state.aiModels.brainMode == AiBrainMode.OFFLINE) {
             showSnack("Connectors are paused in Private or Offline mode.")
             return
@@ -7695,6 +7709,10 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
     fun runConnectorToolManual(connectorId: String, toolName: String, rawArgs: String) {
         val state = _uiState.value
         val conn = state.connectors.firstOrNull { it.id == connectorId } ?: return
+        if (state.connectorsBusyId != null) {
+            showSnack("Another connector request is already running.")
+            return
+        }
         if (state.aiModels.privateModeEnabled || state.aiModels.brainMode == AiBrainMode.OFFLINE) {
             showSnack("Connectors are paused in Private or Offline mode.")
             return

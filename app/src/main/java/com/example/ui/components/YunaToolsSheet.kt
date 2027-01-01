@@ -184,8 +184,6 @@ fun YunaToolsSheet(
                         includeWebConnectors = includeWebConnectorsInSearch,
                         isPrivateOrOffline = isPrivateOrOffline,
                         onToggleIncludeWebConnectors = onToggleIncludeWebConnectors,
-                        onSaveConnector = onSaveConnector,
-                        onToggleConnector = onToggleConnector,
                         onWebSearch = onWebSearch,
                         onGoogleSearch = onGoogleSearch,
                         onGoogleMapsSearch = onGoogleMapsSearch,
@@ -489,8 +487,6 @@ private fun ToolsWebSearchTab(
     includeWebConnectors: Boolean,
     isPrivateOrOffline: Boolean,
     onToggleIncludeWebConnectors: (Boolean) -> Unit,
-    onSaveConnector: (YunaConnector, String?, Boolean) -> Unit,
-    onToggleConnector: (String, Boolean) -> Unit,
     onWebSearch: (String) -> Unit,
     onGoogleSearch: (String) -> Unit = onWebSearch,
     onGoogleMapsSearch: (String) -> Unit = {},
@@ -502,9 +498,7 @@ private fun ToolsWebSearchTab(
         connectors = connectors,
         includeWebConnectors = includeWebConnectors,
         isPrivateOrOffline = isPrivateOrOffline,
-        onToggleIncludeWebConnectors = onToggleIncludeWebConnectors,
-        onSaveConnector = onSaveConnector,
-        onToggleConnector = onToggleConnector
+        onToggleIncludeWebConnectors = onToggleIncludeWebConnectors
     )
 
     if (isPrivateOrOffline) {

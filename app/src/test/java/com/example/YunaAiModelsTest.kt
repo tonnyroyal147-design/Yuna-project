@@ -76,6 +76,10 @@ class YunaAiModelsTest {
         val cleaned = AiUrlValidator.sanitizeErrorText("Failed auth with $secret", secret)
         assertFalse(cleaned.contains(secret))
         assertTrue(cleaned.contains("[REDACTED]"))
+
+        val shortToken = AiUrlValidator.sanitizeErrorText("Authorization: abc failed", "abc")
+        assertFalse(shortToken.contains("abc"))
+        assertTrue(shortToken.contains("[REDACTED]"))
     }
 
     @Test

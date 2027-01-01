@@ -65,6 +65,38 @@ object YunaToolSelection {
         return selected.takeIf { candidate ->
             availableTools.any { it::class == candidate::class }
         }
+
+        data class YunaTaskPlanStep(
+            val title: String,
+            val requiresConfirmation: Boolean = false
+        )
+
+        object YunaTaskPlanner {
+            fun plan(rawMessage: String): List<YunaTaskPlanStep> {
+                val intent = YunaIntentPlanner.plan(rawMessage)
+                return when (intent.kind) {
+                    YunaIntentKind.TOOL -> listOf(
+                        YunaTaskPlanStep("Resolve the requested local action"),
+                        YunaTaskPlanStep("Confirm and execute the action", requiresConfirmation = true),
+                        YunaTaskPlanStep("Report success or a useful recovery step")
+                    )
+                    YunaIntentKind.CONNECTOR -> listOf(
+                        YunaTaskPlanStep("Identify the matching connected tool"),
+                        YunaTaskPlanStep("Confirm the external action", requiresConfirmation = true),
+                        YunaTaskPlanStep("Execute once and summarize the result")
+                    )
+                    YunaIntentKind.MEMORY -> listOf(
+                        YunaTaskPlanStep("Validate the memory is safe to store"),
+                        YunaTaskPlanStep("Save or update the memory", requiresConfirmation = false),
+                        YunaTaskPlanStep("Confirm what Yuna remembered")
+                    )
+                    YunaIntentKind.CHAT -> listOf(
+                        YunaTaskPlanStep("Use saved context when relevant"),
+                        YunaTaskPlanStep("Answer directly or ask one follow-up")
+                    )
+                }
+            }
+        }
     }
 }
 

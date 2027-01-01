@@ -20,6 +20,7 @@ import com.example.model.CallAssistantState
 import com.example.model.CallEventLog
 import com.example.model.ChatMessage
 import com.example.model.ConnectorKind
+import com.example.model.ConnectorCatalog
 import com.example.model.ConnectorToolSchema
 import com.example.model.DailyMood
 import com.example.model.DailyTask
@@ -248,7 +249,9 @@ class YunaPreferencesRepository(private val context: Context) {
 
     suspend fun saveConnectors(connectors: List<YunaConnector>) {
         context.yunaDataStore.edit { prefs ->
-            prefs[Keys.CONNECTORS_META] = encodeConnectors(connectors.take(24))
+            prefs[Keys.CONNECTORS_META] = encodeConnectors(
+                ConnectorCatalog.deduplicateById(connectors).take(24)
+            )
         }
     }
 
@@ -727,7 +730,7 @@ class YunaPreferencesRepository(private val context: Context) {
         if (json.isBlank()) return emptyList()
         return runCatching {
             val arr = JSONArray(json)
-            buildList {
+            ConnectorCatalog.deduplicateById(buildList {
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
                     val msg = o.optString("msg")
@@ -744,7 +747,7 @@ class YunaPreferencesRepository(private val context: Context) {
                         )
                     }
                 }
-            }
+            })
         }.getOrDefault(emptyList())
     }
 

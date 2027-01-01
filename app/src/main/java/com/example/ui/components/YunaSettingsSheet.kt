@@ -141,7 +141,13 @@ private fun SettingsMenuCard(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun SettingsMenuRow(icon: ImageVector, label: String, tag: String, onClick: () -> Unit) {
+private fun SettingsMenuRow(
+    icon: ImageVector,
+    label: String,
+    tag: String,
+    onClick: () -> Unit,
+    description: String = ""
+) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -152,7 +158,16 @@ private fun SettingsMenuRow(icon: ImageVector, label: String, tag: String, onCli
             .testTag(tag)
     ) {
         Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
-        Text(label, style = MaterialTheme.typography.bodyLarge)
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(label, style = MaterialTheme.typography.bodyLarge)
+            if (description.isNotBlank()) {
+                Text(
+                    description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
     }
 }
 
@@ -202,7 +217,6 @@ fun YunaSettingsSheet(
     onOpenMemory: () -> Unit = {},
     onOpenHandsMode: () -> Unit = {},
     onTogglePrivateMode: (Boolean) -> Unit = {},
-    onToggleConnector: (String, Boolean) -> Unit = { _, _ -> },
     onOpenConnectors: () -> Unit = {},
     onToggleUse2dYuna: (Boolean) -> Unit = {},
     updateActions: YunaUpdateActions = YunaUpdateActions(),
@@ -304,23 +318,96 @@ fun YunaSettingsSheet(
 
             if (page == SettingsPage.HOME) {
                 SettingsMenuCard {
-                    SettingsMenuRow(Icons.Rounded.Person, "Account", "settings_page_account") { page = SettingsPage.ACCOUNT }
+                    SettingsMenuRow(
+                        Icons.Rounded.Person,
+                        "Account",
+                        "settings_page_account",
+                        { page = SettingsPage.ACCOUNT },
+                        "Profile and personal information"
+                    )
                 }
                 SettingsMenuCard {
-                    SettingsMenuRow(Icons.Rounded.Security, "Privacy and security", "settings_page_privacy") { page = SettingsPage.PRIVACY }
-                    SettingsMenuRow(Icons.Rounded.Notifications, "Notifications", "settings_page_notifications") { page = SettingsPage.NOTIFICATIONS }
-                    SettingsMenuRow(Icons.Rounded.Extension, "Connectors", "settings_page_connectors") { page = SettingsPage.CONNECTORS }
+                    SettingsMenuRow(
+                        Icons.Rounded.Palette,
+                        "Appearance",
+                        "settings_page_appearance",
+                        { page = SettingsPage.APPEARANCE },
+                        "Outfits, rooms and visual preferences"
+                    )
+                    SettingsMenuRow(
+                        Icons.Rounded.Favorite,
+                        "Yuna's Personality",
+                        "settings_page_yuna",
+                        { page = SettingsPage.YUNA },
+                        "Tone, companion behavior and memory suggestions"
+                    )
+                    SettingsMenuRow(
+                        Icons.Rounded.Tune,
+                        "Capabilities and AI Models",
+                        "settings_page_capabilities",
+                        { page = SettingsPage.CAPABILITIES },
+                        "Providers, voice and on-device intelligence"
+                    )
+                    SettingsMenuRow(
+                        Icons.Rounded.GraphicEq,
+                        "Voice",
+                        "open_voice_settings_button",
+                        onOpenVoice,
+                        "Speech and wake-word preferences"
+                    )
+                    SettingsMenuRow(
+                        Icons.Rounded.Widgets,
+                        "Floating ball",
+                        "settings_page_floating",
+                        { page = SettingsPage.FLOATING },
+                        "Overlay and accessibility controls"
+                    )
                 }
                 SettingsMenuCard {
-                    SettingsMenuRow(Icons.Rounded.Palette, "Appearance", "settings_page_appearance") { page = SettingsPage.APPEARANCE }
-                    SettingsMenuRow(Icons.Rounded.Favorite, "Your Yuna", "settings_page_yuna") { page = SettingsPage.YUNA }
-                    SettingsMenuRow(Icons.Rounded.Tune, "Capabilities", "settings_page_capabilities") { page = SettingsPage.CAPABILITIES }
-                    SettingsMenuRow(Icons.Rounded.Widgets, "Floating ball", "settings_page_floating") { page = SettingsPage.FLOATING }
+                    SettingsMenuRow(
+                        Icons.Rounded.Psychology,
+                        "Memory",
+                        "settings_page_memory",
+                        onOpenMemory,
+                        "Review and edit what Yuna remembers"
+                    )
+                    SettingsMenuRow(
+                        Icons.Rounded.Notifications,
+                        "Notifications and Reminders",
+                        "settings_page_notifications",
+                        { page = SettingsPage.NOTIFICATIONS },
+                        "Reminder status and system notification settings"
+                    )
+                    SettingsMenuRow(
+                        Icons.Rounded.Security,
+                        "Privacy and Security",
+                        "settings_page_privacy",
+                        { page = SettingsPage.PRIVACY },
+                        "Private mode, local data and safety"
+                    )
+                    SettingsMenuRow(
+                        Icons.Rounded.Extension,
+                        "Connectors",
+                        "settings_page_connectors",
+                        onOpenConnectors,
+                        "Manage connected tools in Tools"
+                    )
                 }
                 SettingsMenuCard {
-                    SettingsMenuRow(Icons.Rounded.GraphicEq, "Voice", "open_voice_settings_button", onOpenVoice)
-                    SettingsMenuRow(Icons.Rounded.Refresh, "Sync and data", "settings_page_sync") { page = SettingsPage.SYNC }
-                    SettingsMenuRow(Icons.Rounded.AutoAwesome, "App and updates", "settings_page_app") { page = SettingsPage.APP }
+                    SettingsMenuRow(
+                        Icons.Rounded.Refresh,
+                        "Storage and Diagnostics",
+                        "settings_page_sync",
+                        { page = SettingsPage.SYNC },
+                        "Sync, imported files and device checks"
+                    )
+                    SettingsMenuRow(
+                        Icons.Rounded.AutoAwesome,
+                        "About Yuna",
+                        "settings_page_app",
+                        { page = SettingsPage.APP },
+                        "App version and updates"
+                    )
                 }
             }
             if (page == SettingsPage.ACCOUNT) {
@@ -779,7 +866,12 @@ fun YunaSettingsSheet(
                 )
                 SettingsMenuCard {
                     SettingsMenuRow(Icons.Rounded.DeleteOutline, "Clear chat history", "settings_privacy_clear_chat", onClearChat)
-                    SettingsMenuRow(Icons.Rounded.DeleteOutline, "Forget me", "settings_privacy_forget_me", onForgetMe)
+                    SettingsMenuRow(
+                        Icons.Rounded.DeleteOutline,
+                        "Forget me",
+                        "settings_privacy_forget_me",
+                        { confirmForget = true }
+                    )
                 }
             }
             if (page == SettingsPage.NOTIFICATIONS) {
@@ -795,29 +887,12 @@ fun YunaSettingsSheet(
             if (page == SettingsPage.CONNECTORS) {
                 SettingsMenuCard {
                     SettingsMenuRow(Icons.Rounded.Extension, "Manage connectors", "settings_connectors_manage", onOpenConnectors)
-                    val enabledCount = state.connectors.count { it.isEnabled }
                     SettingsMenuRow(
                         Icons.Rounded.Extension,
-                        "$enabledCount of ${state.connectors.size} connectors enabled",
+                        "${state.connectors.count { it.isEnabled }} of ${state.connectors.size} connectors enabled",
                         "settings_connectors_summary",
                         {}
                     )
-                }
-                state.connectors.forEach { connector ->
-                    SettingsMenuCard {
-                        SettingsMenuRow(
-                            Icons.Rounded.Extension,
-                            "${if (connector.isEnabled) "Disable" else "Enable"} ${connector.name}",
-                            "settings_connector_${connector.id}",
-                            { onToggleConnector(connector.id, !connector.isEnabled) }
-                        )
-                        Text(
-                            text = connector.lastStatus.ifBlank { "Not tested yet" },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
-                        )
-                    }
                 }
             }
             if (page == SettingsPage.SYNC) {

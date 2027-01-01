@@ -406,9 +406,13 @@ object AiUrlValidator {
 
     fun sanitizeErrorText(message: String?, apiKey: String?): String {
         var clean = message.orEmpty().ifBlank { "Connection failed." }
-        if (!apiKey.isNullOrBlank() && apiKey.length >= 6) {
+        if (!apiKey.isNullOrBlank()) {
             clean = clean.replace(apiKey, "[REDACTED]")
         }
+        clean = clean.replace(
+            Regex("(?i)(authorization|token|api[_-]?key)\\s*[:=]\\s*[^\\s,;]+"),
+            "\$1=[REDACTED]"
+        )
         return clean.take(220)
     }
 }

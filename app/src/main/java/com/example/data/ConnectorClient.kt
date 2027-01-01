@@ -394,7 +394,7 @@ class ConnectorClient {
             setRequestProperty("User-Agent", "YunaConnector/1.0")
             if (!token.isNullOrBlank()) {
                 val hdr = ConnectorSecurity.sanitizeHeaderName(connector.authHeaderName)
-                val prefix = connector.authPrefix.trim()
+                val prefix = ConnectorSecurity.sanitizeAuthPrefix(connector.authPrefix)
                 val headerValue = if (prefix.isNotBlank()) "$prefix $token" else token
                 setRequestProperty(hdr, headerValue)
             }
@@ -409,6 +409,11 @@ class ConnectorClient {
                 conn.outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
             }
             val code = conn.responseCode
+            if (ConnectorSecurity.isRedirectStatus(code)) {
+                error(
+                    "Connector endpoint returned an HTTP redirect ($code). Update it to the final HTTPS URL; authenticated redirects are not followed."
+                )
+            }
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val body = stream?.use { readCappedString(it) }.orEmpty()
             val sessionId = conn.getHeaderField("Mcp-Session-Id")

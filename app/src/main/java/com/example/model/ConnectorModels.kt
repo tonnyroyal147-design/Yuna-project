@@ -95,6 +95,14 @@ data class YunaConnector(
     }
 }
 
+object ConnectorCatalog {
+    fun deduplicateById(connectors: List<YunaConnector>): List<YunaConnector> {
+        val latestById = linkedMapOf<String, YunaConnector>()
+        connectors.forEach { connector -> latestById[connector.id] = connector }
+        return latestById.values.toList()
+    }
+}
+
 data class PendingConnectorCallPrompt(
     val id: String = UUID.randomUUID().toString(),
     val connectorId: String,
@@ -234,6 +242,11 @@ object ConnectorSecurity {
         val clean = raw.trim().filter { it.isLetterOrDigit() || it == '-' || it == '_' }
         return clean.ifBlank { "Authorization" }.take(64)
     }
+
+    fun sanitizeAuthPrefix(raw: String): String =
+        raw.trim().filter { it.isLetterOrDigit() || it == '-' || it == '_' || it == '.' }.take(24)
+
+    fun isRedirectStatus(statusCode: Int): Boolean = statusCode in 300..399
 
     fun sanitizeExternalText(raw: String, maxChars: Int = 12_000): String {
         return raw
