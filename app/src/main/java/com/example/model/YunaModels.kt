@@ -379,7 +379,12 @@ data class FocusTimerState(
     val activeBreakActivity: BreakActivity = BreakActivity.BREATHE,
     val encouragementLine: String = "Pick a study preset and let's focus together!",
     val encouragementTick: Long = 0L,
-    val celebrationBanner: String? = null
+    val celebrationBanner: String? = null,
+    val dailyGoalMinutes: Int = 60,
+    val currentStreakDays: Int = 0,
+    val bestStreakDays: Int = 0,
+    val recentSessions: List<com.example.service.PomodoroSessionEntry> = emptyList(),
+    val showHistory: Boolean = false
 ) {
     val isBreakPhase: Boolean get() = phase == FocusPhase.BREAK || phase == FocusPhase.LONG_BREAK
     val hasActiveSession: Boolean get() = isRunning || isPaused || remainingSeconds < totalSeconds
@@ -567,5 +572,7 @@ data class YunaUiState(
     val activeReaction: YunaAnimationSet? = null,
     val previewAnimationSet: YunaAnimationSet? = null,
     val snackMessage: String? = null,
+    val snackActionLabel: String? = null,
+    val quickDockTopIds: List<String> = listOf("timer", "memory", "reminders"),
     val reactionBurstId: Long = 0L
 )

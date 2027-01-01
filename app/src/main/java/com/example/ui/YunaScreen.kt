@@ -23,8 +23,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -61,6 +63,7 @@ import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Coffee
 import androidx.compose.material.icons.rounded.Monitor
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.ViewInAr
 import androidx.compose.material.icons.Icons
 import androidx.compose.runtime.rememberCoroutineScope
@@ -141,10 +144,18 @@ fun YunaScreen(
         avatar.onStagePropTapped()
     }
 
-    LaunchedEffect(state.snackMessage) {
+    LaunchedEffect(state.snackMessage, state.snackActionLabel) {
         state.snackMessage?.let { msg ->
-            snackbarHostState.showSnackbar(msg)
-            settings.onSnackShown()
+            val result = snackbarHostState.showSnackbar(
+                message = msg,
+                actionLabel = state.snackActionLabel,
+                duration = if (state.snackActionLabel != null) SnackbarDuration.Long else SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                settings.onSnackAction()
+            } else {
+                settings.onSnackShown()
+            }
         }
     }
 
@@ -237,6 +248,7 @@ fun YunaScreen(
                             }
                             YunaTopBar(
                                 state = state,
+                                onOpenSettings = settings.onOpenSettings,
                                 modifier = Modifier.align(Alignment.TopCenter)
                             )
                             YunaQuickDock(
@@ -266,6 +278,8 @@ fun YunaScreen(
                                 onToggleSleep = avatar.onToggleSleep,
                                 onPopOutClick = settings.onPopOutClick,
                                 onOpenSettings = settings.onOpenSettings,
+                                quickShortcutIds = state.quickDockTopIds,
+                                onRecordToolUse = settings.onRecordDockToolUse,
                                 modifier = Modifier
                                     .zIndex(2f)
                                     .align(Alignment.CenterEnd)
@@ -402,6 +416,7 @@ fun YunaScreen(
                             }
                             YunaTopBar(
                                 state = state,
+                                onOpenSettings = settings.onOpenSettings,
                                 modifier = Modifier
                                     .align(Alignment.TopCenter)
                                     .padding(horizontal = 12.dp, vertical = 6.dp)
@@ -433,6 +448,8 @@ fun YunaScreen(
                                 onToggleSleep = avatar.onToggleSleep,
                                 onPopOutClick = settings.onPopOutClick,
                                 onOpenSettings = settings.onOpenSettings,
+                                quickShortcutIds = state.quickDockTopIds,
+                                onRecordToolUse = settings.onRecordDockToolUse,
                                 modifier = Modifier
                                     .zIndex(2f)
                                     .align(Alignment.BottomEnd)
@@ -552,6 +569,9 @@ fun YunaScreen(
                     onToggleAutoAdvance = settings.onTogglePomodoroAutoAdvance,
                     onCheer = settings.onTriggerPomodoroCheer,
                     onDismissCelebration = settings.onDismissPomodoroCelebration,
+                    onSelectDailyGoal = settings.onSelectPomodoroDailyGoal,
+                    onToggleHistory = settings.onTogglePomodoroHistory,
+                    onClearHistory = settings.onClearPomodoroHistory,
                     onToggleStartPause = settings.onToggleFocusStartPause,
                     onReset = settings.onResetFocusTimer,
                     onClose = settings.onCloseFocusPanel,
@@ -1064,6 +1084,7 @@ fun YunaScreen(
 @Composable
 private fun YunaTopBar(
     state: YunaUiState,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val statusDotColor = when {
@@ -1078,7 +1099,7 @@ private fun YunaTopBar(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = modifier.fillMaxWidth()
     ) {
-        // Brand & active mode badge (right-side controls live in the 3-button dock & More menu)
+        // Brand & active mode badge
         Surface(
             shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
@@ -1134,6 +1155,26 @@ private fun YunaTopBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                )
+            }
+        }
+
+        Spacer(Modifier.weight(1f))
+
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+            tonalElevation = 3.dp,
+            shadowElevation = 4.dp
+        ) {
+            IconButton(
+                onClick = onOpenSettings,
+                modifier = Modifier.testTag("top_settings_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Settings,
+                    contentDescription = stringResource(R.string.menu_settings),
+                    tint = MaterialTheme.colorScheme.onSurface
                 )
             }
         }

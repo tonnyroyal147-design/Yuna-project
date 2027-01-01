@@ -146,6 +146,8 @@ import com.example.service.FloatingYunaService
 import com.example.service.FloatingYunaStateHolder
 import com.example.service.OnDeviceScreenOcr
 import com.example.service.PomodoroCoachEngine
+import com.example.service.PomodoroStore
+import com.example.service.QuickDockUsageStore
 import com.example.service.RecentBallTool
 import com.example.service.ScreenCaptureService
 import com.example.service.ScreenFrameHolder
@@ -229,6 +231,9 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
     private val knowledgeDb: KnowledgeLibraryDatabase
         get() = knowledgeDbInstance ?: KnowledgeLibraryDatabase(getApplication()).also { knowledgeDbInstance = it }
     private val folderSync = YunaFolderSyncManager(application)
+    private val pomodoroStore by lazy { PomodoroStore(getApplication()) }
+    private val quickDockStore by lazy { QuickDockUsageStore(getApplication()) }
+    private var pendingSnackAction: (() -> Unit)? = null
     private val handsModeController: com.example.service.HandsModeController = com.example.service.HandsModeController(
         context = application,
         scope = viewModelScope,
@@ -539,7 +544,24 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                             VrmBridgeCommand.ReloadSavedVrm(commandSeq.incrementAndGet())
                         } else null
                     ),
-                    speechBubble = welcomeBubble
+                    speechBubble = welcomeBubble,
+                    focusTimer = run {
+                        val p = pomodoroStore.load()
+                        it.focusTimer.copy(
+                            selectedMinutes = p.lastFocusMinutes,
+                            selectedBreakMinutes = p.lastShortBreakMinutes,
+                            selectedLongBreakMinutes = p.lastLongBreakMinutes,
+                            totalSeconds = p.lastFocusMinutes * 60,
+                            remainingSeconds = p.lastFocusMinutes * 60,
+                            completedSessions = p.completedSessionsToday,
+                            totalFocusMinutesToday = p.totalFocusMinutesToday,
+                            dailyGoalMinutes = p.dailyGoalMinutes,
+                            currentStreakDays = p.currentStreakDays,
+                            bestStreakDays = p.bestStreakDays,
+                            recentSessions = p.recentSessions
+                        )
+                    },
+                    quickDockTopIds = quickDockStore.topShortcutIds()
                 )
             }
             com.example.service.HandsModeStateHolder.update { hm ->
@@ -2319,9 +2341,12 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
     /** Saves the short notes Yuna wrote herself. They can be edited or deleted in Memory. */
     private fun rememberByHerself(notes: List<MemorySuggestion>) {
         if (notes.isEmpty()) return
-        var memory = _uiState.value.memory
-        var records = _uiState.value.memoryRecords
+        val prevMemory = _uiState.value.memory
+        val prevRecords = _uiState.value.memoryRecords
+        var memory = prevMemory
+        var records = prevRecords
         var saved = 0
+        var lastSavedText = ""
         notes.forEach { note ->
             val raw = note.value.trim()
             val category: String
@@ -2358,6 +2383,7 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
             val record = MemoryRecord(text = text, source = "Written by Yuna", category = category)
             val kept = if (note.kind == MemoryKind.NAME) records.filterNot { it.category == "Name" } else records
             records = (listOf(record) + kept).take(120)
+            lastSavedText = text
             saved++
             logAction(ActionLogCategory.MEMORY, "Yuna remembered", text)
         }
@@ -2368,7 +2394,20 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
             prefsRepo.saveMemoryRecords(records)
         }
         autoSyncFolderIfLinked()
-        showSnack("Yuna added that to Memory.")
+        val snackText = if (saved == 1 && lastSavedText.isNotBlank()) {
+            "Saved to Memory: ${lastSavedText.take(40)}"
+        } else {
+            "Saved $saved notes to Memory"
+        }
+        showSnack(snackText, actionLabel = "Undo") {
+            _uiState.update { it.copy(memory = prevMemory, memoryRecords = prevRecords) }
+            viewModelScope.launch {
+                prefsRepo.saveMemory(prevMemory)
+                prefsRepo.saveMemoryRecords(prevRecords)
+            }
+            autoSyncFolderIfLinked()
+            showSnack("Undid Memory auto-save.")
+        }
     }
 
     /** Removes a deleted or edited note from the text that is sent with every chat. */
@@ -2483,7 +2522,11 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectPomodoroPreset(focusMinutes: Int, shortBreakMinutes: Int, longBreakMinutes: Int) {
         focusTimerJob?.cancel()
-        val focusSecs = focusMinutes.coerceAtLeast(1) * 60
+        val f = focusMinutes.coerceAtLeast(1)
+        val sb = shortBreakMinutes.coerceAtLeast(1)
+        val lb = longBreakMinutes.coerceAtLeast(1)
+        val focusSecs = f * 60
+        pomodoroStore.savePreset(f, sb, lb)
         _uiState.update {
             val prev = it.focusTimer
             it.copy(
@@ -2491,17 +2534,43 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                     isRunning = false,
                     isPaused = false,
                     phase = FocusPhase.FOCUS,
-                    selectedMinutes = focusMinutes.coerceAtLeast(1),
-                    selectedBreakMinutes = shortBreakMinutes.coerceAtLeast(1),
-                    selectedLongBreakMinutes = longBreakMinutes.coerceAtLeast(1),
+                    selectedMinutes = f,
+                    selectedBreakMinutes = sb,
+                    selectedLongBreakMinutes = lb,
                     totalSeconds = focusSecs,
                     remainingSeconds = focusSecs,
                     celebrationBanner = null,
-                    encouragementLine = "Preset set: ${focusMinutes}m study / ${shortBreakMinutes}m break / ${longBreakMinutes}m long break!",
+                    encouragementLine = "Preset set: ${f}m study / ${sb}m break / ${lb}m long break!",
                     encouragementTick = System.currentTimeMillis()
                 )
             )
         }
+    }
+
+    fun setPomodoroDailyGoal(minutes: Int) {
+        val updated = pomodoroStore.updateDailyGoal(minutes)
+        _uiState.update {
+            it.copy(focusTimer = it.focusTimer.copy(dailyGoalMinutes = updated.dailyGoalMinutes))
+        }
+    }
+
+    fun togglePomodoroHistory() {
+        _uiState.update {
+            it.copy(focusTimer = it.focusTimer.copy(showHistory = !it.focusTimer.showHistory))
+        }
+    }
+
+    fun clearPomodoroHistory() {
+        val updated = pomodoroStore.clearHistory()
+        _uiState.update {
+            it.copy(focusTimer = it.focusTimer.copy(recentSessions = updated.recentSessions))
+        }
+        showSnack("Cleared study session history.")
+    }
+
+    fun recordDockToolUse(toolId: String) {
+        val top = quickDockStore.recordUse(toolId)
+        _uiState.update { it.copy(quickDockTopIds = top) }
     }
 
     fun updateStudyGoal(goal: String) {
@@ -2645,8 +2714,13 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun transitionToNextPomodoroPhase(timer: FocusTimerState, completedNormally: Boolean) {
         val finishedFocus = timer.phase == FocusPhase.FOCUS
-        val doneCount = if (finishedFocus && completedNormally) timer.completedSessions + 1 else timer.completedSessions
-        val addedMinutes = if (finishedFocus && completedNormally) timer.selectedMinutes else 0
+        val persistedAfter = if (finishedFocus && completedNormally) {
+            pomodoroStore.recordCompletedFocus(
+                topic = timer.studyGoalLabel,
+                durationMinutes = timer.selectedMinutes
+            )
+        } else null
+        val doneCount = persistedAfter?.completedSessionsToday ?: timer.completedSessions
         val nextPhase = when {
             finishedFocus -> {
                 if (timer.currentCycleIndex >= timer.cyclesBeforeLongBreak) FocusPhase.LONG_BREAK else FocusPhase.BREAK
@@ -2686,7 +2760,10 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                     totalSeconds = nextTotal,
                     remainingSeconds = nextTotal,
                     completedSessions = doneCount,
-                    totalFocusMinutesToday = it.focusTimer.totalFocusMinutesToday + addedMinutes,
+                    totalFocusMinutesToday = persistedAfter?.totalFocusMinutesToday ?: it.focusTimer.totalFocusMinutesToday,
+                    currentStreakDays = persistedAfter?.currentStreakDays ?: it.focusTimer.currentStreakDays,
+                    bestStreakDays = persistedAfter?.bestStreakDays ?: it.focusTimer.bestStreakDays,
+                    recentSessions = persistedAfter?.recentSessions ?: it.focusTimer.recentSessions,
                     activeBreakActivity = nextActivity,
                     encouragementLine = coachMsg.text,
                     encouragementTick = System.currentTimeMillis(),
@@ -6048,12 +6125,21 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun showSnack(message: String) {
-        _uiState.update { it.copy(snackMessage = message) }
+    fun showSnack(message: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
+        pendingSnackAction = onAction
+        _uiState.update { it.copy(snackMessage = message, snackActionLabel = actionLabel) }
+    }
+
+    fun performSnackAction() {
+        val action = pendingSnackAction
+        pendingSnackAction = null
+        _uiState.update { it.copy(snackMessage = null, snackActionLabel = null) }
+        action?.invoke()
     }
 
     fun consumeSnack() {
-        _uiState.update { it.copy(snackMessage = null) }
+        pendingSnackAction = null
+        _uiState.update { it.copy(snackMessage = null, snackActionLabel = null) }
     }
 
     private fun scheduleExpressionReset(delayMs: Long) {

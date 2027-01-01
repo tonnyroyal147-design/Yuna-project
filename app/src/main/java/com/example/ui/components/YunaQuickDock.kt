@@ -5,7 +5,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -31,6 +37,7 @@ import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,10 +52,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.service.QuickDockUsageStore
 import com.example.ui.theme.LocalYunaColors
 
 /**
@@ -84,6 +93,12 @@ fun YunaQuickDock(
     onToggleSleep: () -> Unit,
     onPopOutClick: () -> Unit,
     onOpenSettings: () -> Unit,
+    quickShortcutIds: List<String> = listOf(
+        QuickDockUsageStore.TOOL_TIMER,
+        QuickDockUsageStore.TOOL_MEMORY,
+        QuickDockUsageStore.TOOL_REMINDERS
+    ),
+    onRecordToolUse: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val extras = LocalYunaColors.current
@@ -168,6 +183,74 @@ fun YunaQuickDock(
                     onDismissRequest = { menuExpanded = false },
                     modifier = Modifier.testTag("dock_more_menu")
                 ) {
+                    // ── Smart Quick Shortcuts (top 3 most-used tools) ──
+                    val launchTool: (String, () -> Unit) -> Unit = { id, action ->
+                        menuExpanded = false
+                        onRecordToolUse(id)
+                        action()
+                    }
+                    val shortcutItems = quickShortcutIds.take(3).mapNotNull { id ->
+                        when (id) {
+                            QuickDockUsageStore.TOOL_TIMER -> Triple(id, "Pomodoro", Icons.Rounded.Timer to onToggleFocusPanel)
+                            QuickDockUsageStore.TOOL_MEMORY -> Triple(id, "Memory", Icons.Rounded.Psychology to onOpenMemory)
+                            QuickDockUsageStore.TOOL_REMINDERS -> Triple(id, "Reminders", Icons.Rounded.Alarm to onOpenReminders)
+                            QuickDockUsageStore.TOOL_BRIEFING -> Triple(id, "Briefing", Icons.Rounded.WbSunny to onOpenMorningBriefing)
+                            QuickDockUsageStore.TOOL_TOOLS -> Triple(id, "Tools", Icons.Rounded.Build to onOpenTools)
+                            QuickDockUsageStore.TOOL_KNOWLEDGE -> Triple(id, "Library", Icons.Rounded.AutoStories to onOpenKnowledge)
+                            QuickDockUsageStore.TOOL_SKILLS -> Triple(id, "Skills", Icons.Rounded.AutoFixHigh to onOpenSkills)
+                            QuickDockUsageStore.TOOL_IDEA_LAB -> Triple(id, "Ideas", Icons.Rounded.Lightbulb to onOpenIdeaLab)
+                            QuickDockUsageStore.TOOL_OUTREACH -> Triple(id, "Outreach", Icons.Rounded.BusinessCenter to onOpenOutreach)
+                            QuickDockUsageStore.TOOL_MOOD -> Triple(id, "Mood", Icons.Rounded.SentimentSatisfiedAlt to onOpenMoodSheet)
+                            else -> null
+                        }
+                    }
+                    if (shortcutItems.isNotEmpty()) {
+                        MenuSectionHeader(
+                            label = "Quick shortcuts",
+                            tag = "menu_group_quick"
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .widthIn(max = 260.dp)
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp, vertical = 4.dp)
+                                .testTag("dock_smart_shortcuts_row")
+                        ) {
+                            shortcutItems.forEach { (id, label, iconAndAction) ->
+                                val icon: ImageVector = iconAndAction.first
+                                val action: () -> Unit = iconAndAction.second
+                                FilterChip(
+                                    selected = id == QuickDockUsageStore.TOOL_TIMER && (timerActive || showFocusPanel),
+                                    onClick = { launchTool(id, action) },
+                                    leadingIcon = {
+                                        Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    },
+                                    label = { Text(label) },
+                                    modifier = Modifier.testTag("quick_shortcut_$id")
+                                )
+                            }
+                        }
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                    }
+
+                    // ── Settings (pinned near top so it's never buried) ──
+                    MenuSectionHeader(
+                        label = stringResource(R.string.menu_group_settings),
+                        tag = "menu_group_settings"
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.menu_settings)) },
+                        leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
+                        onClick = {
+                            menuExpanded = false
+                            onOpenSettings()
+                        },
+                        modifier = Modifier.testTag("menu_item_settings")
+                    )
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
                     // ── Talk ──
                     MenuSectionHeader(
                         label = stringResource(R.string.menu_group_talk),
@@ -201,6 +284,7 @@ fun YunaQuickDock(
                         leadingIcon = { Icon(Icons.Rounded.SentimentSatisfiedAlt, contentDescription = null) },
                         onClick = {
                             menuExpanded = false
+                            onRecordToolUse(QuickDockUsageStore.TOOL_MOOD)
                             onOpenMoodSheet()
                         },
                         modifier = Modifier.testTag("menu_item_mood")
@@ -238,6 +322,7 @@ fun YunaQuickDock(
                         leadingIcon = { Icon(Icons.Rounded.WbSunny, contentDescription = null) },
                         onClick = {
                             menuExpanded = false
+                            onRecordToolUse(QuickDockUsageStore.TOOL_BRIEFING)
                             onOpenMorningBriefing()
                         },
                         modifier = Modifier.testTag("menu_item_briefing")
@@ -247,6 +332,7 @@ fun YunaQuickDock(
                         leadingIcon = { Icon(Icons.Rounded.Alarm, contentDescription = null) },
                         onClick = {
                             menuExpanded = false
+                            onRecordToolUse(QuickDockUsageStore.TOOL_REMINDERS)
                             onOpenReminders()
                         },
                         modifier = Modifier.testTag("menu_item_reminders")
@@ -256,6 +342,7 @@ fun YunaQuickDock(
                         leadingIcon = { Icon(Icons.Rounded.Timer, contentDescription = null) },
                         onClick = {
                             menuExpanded = false
+                            onRecordToolUse(QuickDockUsageStore.TOOL_TIMER)
                             onToggleFocusPanel()
                         },
                         modifier = Modifier.testTag("menu_item_timer")
@@ -265,6 +352,7 @@ fun YunaQuickDock(
                         leadingIcon = { Icon(Icons.Rounded.BusinessCenter, contentDescription = null) },
                         onClick = {
                             menuExpanded = false
+                            onRecordToolUse(QuickDockUsageStore.TOOL_OUTREACH)
                             onOpenOutreach()
                         },
                         modifier = Modifier.testTag("menu_item_outreach")
@@ -274,6 +362,7 @@ fun YunaQuickDock(
                         leadingIcon = { Icon(Icons.Rounded.Build, contentDescription = null) },
                         onClick = {
                             menuExpanded = false
+                            onRecordToolUse(QuickDockUsageStore.TOOL_TOOLS)
                             onOpenTools()
                         },
                         modifier = Modifier.testTag("menu_item_tools")
@@ -283,6 +372,7 @@ fun YunaQuickDock(
                         leadingIcon = { Icon(Icons.Rounded.Psychology, contentDescription = null) },
                         onClick = {
                             menuExpanded = false
+                            onRecordToolUse(QuickDockUsageStore.TOOL_MEMORY)
                             onOpenMemory()
                         },
                         modifier = Modifier.testTag("menu_item_memory")
@@ -292,6 +382,7 @@ fun YunaQuickDock(
                         leadingIcon = { Icon(Icons.Rounded.AutoStories, contentDescription = null) },
                         onClick = {
                             menuExpanded = false
+                            onRecordToolUse(QuickDockUsageStore.TOOL_KNOWLEDGE)
                             onOpenKnowledge()
                         },
                         modifier = Modifier.testTag("menu_item_knowledge")
@@ -301,6 +392,7 @@ fun YunaQuickDock(
                         leadingIcon = { Icon(Icons.Rounded.AutoFixHigh, contentDescription = null) },
                         onClick = {
                             menuExpanded = false
+                            onRecordToolUse(QuickDockUsageStore.TOOL_SKILLS)
                             onOpenSkills()
                         },
                         modifier = Modifier.testTag("menu_item_skills")
@@ -310,6 +402,7 @@ fun YunaQuickDock(
                         leadingIcon = { Icon(Icons.Rounded.Lightbulb, contentDescription = null) },
                         onClick = {
                             menuExpanded = false
+                            onRecordToolUse(QuickDockUsageStore.TOOL_IDEA_LAB)
                             onOpenIdeaLab()
                         },
                         modifier = Modifier.testTag("menu_item_idea_lab")
@@ -354,23 +447,6 @@ fun YunaQuickDock(
                             onToggleMotionPanel()
                         },
                         modifier = Modifier.testTag("menu_item_motion")
-                    )
-
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
-
-                    // ── Settings ──
-                    MenuSectionHeader(
-                        label = stringResource(R.string.menu_group_settings),
-                        tag = "menu_group_settings"
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.menu_settings)) },
-                        leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
-                        onClick = {
-                            menuExpanded = false
-                            onOpenSettings()
-                        },
-                        modifier = Modifier.testTag("menu_item_settings")
                     )
                 }
             }

@@ -174,7 +174,10 @@ fun YunaFocusTimerCard(
     onToggleVoiceCoach: (Boolean) -> Unit = {},
     onToggleAutoAdvance: (Boolean) -> Unit = {},
     onCheer: () -> Unit = {},
-    onDismissCelebration: () -> Unit = {}
+    onDismissCelebration: () -> Unit = {},
+    onSelectDailyGoal: (Int) -> Unit = {},
+    onToggleHistory: () -> Unit = {},
+    onClearHistory: () -> Unit = {}
 ) {
     val extras = LocalYunaColors.current
     val accent = when (timer.phase) {
@@ -590,6 +593,15 @@ fun YunaFocusTimerCard(
                     modifier = Modifier.testTag("pomodoro_auto_advance_chip")
                 )
             }
+
+            // Saved streaks, daily goal progress, and collapsible session history
+            YunaPomodoroStatsCard(
+                timer = timer,
+                accentColor = accent,
+                onSelectDailyGoal = onSelectDailyGoal,
+                onToggleHistory = onToggleHistory,
+                onClearHistory = onClearHistory
+            )
         }
     }
 }
