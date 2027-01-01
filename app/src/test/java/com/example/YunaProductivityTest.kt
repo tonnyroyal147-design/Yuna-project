@@ -313,7 +313,7 @@ class YunaProductivityTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Working beside you").assertExists()
+        composeRule.onNodeWithText("Round 1/4").assertExists()
 
         composeRule.runOnIdle {
             timerState = FocusTimerState(
@@ -323,6 +323,7 @@ class YunaProductivityTest {
             )
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Working beside you").assertDoesNotExist()
+        composeRule.onNodeWithText("Round 1/4").assertDoesNotExist()
+        composeRule.onNodeWithText("Breathe").assertExists()
     }
 }

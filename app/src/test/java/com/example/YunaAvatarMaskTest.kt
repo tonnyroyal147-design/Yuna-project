@@ -3,6 +3,10 @@ package com.example
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -187,17 +191,19 @@ class YunaAvatarMaskTest {
 
         composeRule.setContent {
             YunaTheme {
-                AvatarIdentityMaskCard(
-                    state = AvatarMaskState(isActive = true),
-                    showCallButtons = true,
-                    onToggleMask = { toggled = it },
-                    onSelectPersona = {},
-                    onSelectBackdrop = {},
-                    onSelectExpression = {},
-                    onToggleFaceTracking = {},
-                    onOpenCallAvatarStage = { openedStage = true },
-                    onPinFloatingAvatar = { pinnedFloat = true }
-                )
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    AvatarIdentityMaskCard(
+                        state = AvatarMaskState(isActive = true),
+                        showCallButtons = true,
+                        onToggleMask = { toggled = it },
+                        onSelectPersona = {},
+                        onSelectBackdrop = {},
+                        onSelectExpression = {},
+                        onToggleFaceTracking = {},
+                        onOpenCallAvatarStage = { openedStage = true },
+                        onPinFloatingAvatar = { pinnedFloat = true }
+                    )
+                }
             }
         }
 
