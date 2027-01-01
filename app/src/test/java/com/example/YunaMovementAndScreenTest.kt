@@ -170,6 +170,7 @@ class YunaMovementAndScreenTest {
         composeRule.setContent {
             YunaTheme {
                 YunaSettingsSheet(
+                    initialPage = com.example.ui.components.SettingsPage.FLOATING,
                     state = YunaUiState(
                         calmModeEnabled = calmValue,
                         climbObjectsEnabled = climbValue,

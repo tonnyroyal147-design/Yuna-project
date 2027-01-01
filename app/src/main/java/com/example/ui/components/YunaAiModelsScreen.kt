@@ -223,6 +223,24 @@ fun YunaAiModelsScreen(
                     }
                 }
 
+                // Say clearly when another setting overrides the choices below
+                if (aiModels.privateModeEnabled || aiModels.brainMode == AiBrainMode.OFFLINE) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth().testTag("ai_offline_override_warning")
+                    ) {
+                        Text(
+                            text = "Offline or Private mode is on, so only the on-device model is used. " +
+                                "Your Quick chat and Hard tasks choices are ignored. " +
+                                "For online models, set Brain Mode to Auto below and turn Private Mode off.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+
                 // Model routing: Quick chat vs Hard tasks
                 Surface(
                     shape = RoundedCornerShape(22.dp),

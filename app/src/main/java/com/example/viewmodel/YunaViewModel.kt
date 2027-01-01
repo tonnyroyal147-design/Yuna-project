@@ -858,6 +858,11 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         activeAiJob?.cancel()
         voiceManager.stopSpeaking()
 
+        // Write down plain facts about the user straight away (never from a locked screen)
+        if (!isDeviceLockedCheck()) {
+            rememberByHerself(com.example.model.MemoryPhrases.extract(text))
+        }
+
         val stateBefore = _uiState.value
         val app = getApplication<Application>()
         val isLocked = isDeviceLockedCheck()
@@ -2351,7 +2356,8 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                 memory.copy(preferences = joined.takeLast(1500))
             }
             val record = MemoryRecord(text = text, source = "Written by Yuna", category = category)
-            records = (listOf(record) + records).take(120)
+            val kept = if (note.kind == MemoryKind.NAME) records.filterNot { it.category == "Name" } else records
+            records = (listOf(record) + kept).take(120)
             saved++
             logAction(ActionLogCategory.MEMORY, "Yuna remembered", text)
         }
@@ -3865,6 +3871,13 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                 }
             )
         }
+        // Keep the name note in Memory the same as the Account page.
+        val records = _uiState.value.memoryRecords.filterNot { it.category == "Name" }
+        val updatedRecords = if (cleaned.userName.isBlank()) records else {
+            listOf(MemoryRecord(text = cleaned.userName, category = "Name")) + records
+        }
+        _uiState.update { it.copy(memoryRecords = updatedRecords) }
+        viewModelScope.launch { prefsRepo.saveMemoryRecords(updatedRecords) }
         viewModelScope.launch { prefsRepo.saveMemory(cleaned) }
         autoSyncFolderIfLinked()
         YunaWidgetProvider.syncFromApp(
@@ -4648,6 +4661,8 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         if (visible) {
             CallAssistantManager.refreshPermissions(getApplication())
             CallAssistantManager.syncJournalSnapshot(getApplication())
+            val voiceAuto = _uiState.value.voiceSettings.autoSwitchLanguage
+            CallAssistantManager.updateState(getApplication()) { it.copy(autoSwitchLanguage = voiceAuto) }
         }
         _uiState.update {
             it.copy(
@@ -4865,6 +4880,7 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setVoiceAutoSwitchLanguage(enabled: Boolean) {
         updateVoiceSettingsAndPersist { it.copy(autoSwitchLanguage = enabled) }
+        updateCallAssistant { it.copy(autoSwitchLanguage = enabled) }
         showSnack(if (enabled) "Auto language switching enabled." else "Auto language switching paused.")
     }
 

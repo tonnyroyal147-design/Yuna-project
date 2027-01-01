@@ -195,6 +195,7 @@ class YunaOverlayAndTouchTest {
         composeRule.setContent {
             YunaTheme {
                 YunaSettingsSheet(
+                    initialPage = com.example.ui.components.SettingsPage.FLOATING,
                     state = YunaUiState(
                         isFloatingOverlayActive = true,
                         overlaySizeScale = 1.0f,
@@ -243,6 +244,7 @@ class YunaOverlayAndTouchTest {
         composeRule.setContent {
             YunaTheme {
                 YunaSettingsSheet(
+                    initialPage = com.example.ui.components.SettingsPage.FLOATING,
                     state = YunaUiState(
                         isFloatingOverlayActive = true,
                         bubbleDurationSeconds = 30,

@@ -687,6 +687,8 @@ class YunaSmallScreenTest {
         // Settings toggle_dance_to_music switch is wired and toggles cleanly via SemanticsActions.OnClick
         stateHolder.value = stateHolder.value.copy(showSettings = true, danceToMusicEnabled = true)
         pump(500L)
+        composeRule.onNodeWithTag("settings_page_appearance").performSemanticsAction(SemanticsActions.OnClick)
+        pump(150L)
         composeRule.onNodeWithTag("toggle_dance_to_music").performSemanticsAction(SemanticsActions.OnClick)
         pump(150L)
         assertEquals(false, danceToggleValue)
@@ -897,6 +899,8 @@ class YunaSmallScreenTest {
         // Verify both switches exist in Settings and fire callbacks
         stateHolder.value = stateHolder.value.copy(showSettings = true)
         pump(500L)
+        composeRule.onNodeWithTag("settings_page_appearance").performSemanticsAction(SemanticsActions.OnClick)
+        pump(150L)
         composeRule.onNodeWithTag("toggle_chibi_mode").performSemanticsAction(SemanticsActions.OnClick)
         pump(150L)
         assertEquals(false, chibiToggled)
@@ -944,6 +948,8 @@ class YunaSmallScreenTest {
         // Verify pillow switch and accessory chips work in Settings
         stateHolder.value = stateHolder.value.copy(showSettings = true)
         pump(500L)
+        composeRule.onNodeWithTag("settings_page_appearance").performSemanticsAction(SemanticsActions.OnClick)
+        pump(150L)
         composeRule.onNodeWithTag("toggle_floating_pillow").performSemanticsAction(SemanticsActions.OnClick)
         pump(150L)
         assertEquals(false, pillowToggled)
