@@ -309,17 +309,79 @@ data class MemoryRecord(
         SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(createdAtMs))
 }
 
-enum class FocusPhase { FOCUS, BREAK }
+enum class FocusPhase { FOCUS, BREAK, LONG_BREAK }
+
+enum class BreakActivity(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val guideLine: String
+) {
+    BREATHE(
+        id = "breathe",
+        title = "Breathe",
+        subtitle = "4-4-4 box calm",
+        guideLine = "Follow the glowing ring — inhale, hold, exhale~"
+    ),
+    STRETCH(
+        id = "stretch",
+        title = "Stretch",
+        subtitle = "Shoulder & neck roll",
+        guideLine = "Roll your shoulders back and shake out your wrists!"
+    ),
+    EYES(
+        id = "eyes",
+        title = "Eye Rest",
+        subtitle = "20-20-20 rule",
+        guideLine = "Soften your gaze and look 20 feet away for 20 seconds~"
+    ),
+    HYDRATE(
+        id = "hydrate",
+        title = "Hydrate",
+        subtitle = "Sip fresh water",
+        guideLine = "Take a slow sip of water and refresh your focus!"
+    )
+}
+
+data class PomodoroPreset(
+    val id: String,
+    val label: String,
+    val focusMinutes: Int,
+    val shortBreakMinutes: Int,
+    val longBreakMinutes: Int
+) {
+    companion object {
+        val presets: List<PomodoroPreset> = listOf(
+            PomodoroPreset("micro", "10/2", 10, 2, 5),
+            PomodoroPreset("sprint", "15/3", 15, 3, 10),
+            PomodoroPreset("classic", "25/5", 25, 5, 15),
+            PomodoroPreset("deep", "45/10", 45, 10, 20)
+        )
+    }
+}
 
 data class FocusTimerState(
     val isRunning: Boolean = false,
     val isPaused: Boolean = false,
     val phase: FocusPhase = FocusPhase.FOCUS,
     val selectedMinutes: Int = 25,
+    val selectedBreakMinutes: Int = 5,
+    val selectedLongBreakMinutes: Int = 15,
+    val cyclesBeforeLongBreak: Int = 4,
+    val currentCycleIndex: Int = 1,
     val totalSeconds: Int = 25 * 60,
     val remainingSeconds: Int = 25 * 60,
-    val completedSessions: Int = 0
+    val completedSessions: Int = 0,
+    val totalFocusMinutesToday: Int = 0,
+    val studyGoalLabel: String = "",
+    val autoAdvanceBreaks: Boolean = false,
+    val voiceCoachEnabled: Boolean = true,
+    val activeBreakActivity: BreakActivity = BreakActivity.BREATHE,
+    val encouragementLine: String = "Pick a study preset and let's focus together!",
+    val encouragementTick: Long = 0L,
+    val celebrationBanner: String? = null
 ) {
+    val isBreakPhase: Boolean get() = phase == FocusPhase.BREAK || phase == FocusPhase.LONG_BREAK
     val hasActiveSession: Boolean get() = isRunning || isPaused || remainingSeconds < totalSeconds
     val progress: Float get() = if (totalSeconds > 0) (1f - remainingSeconds.toFloat() / totalSeconds).coerceIn(0f, 1f) else 0f
 }

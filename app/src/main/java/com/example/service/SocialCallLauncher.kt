@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.ContactsContract
 import com.example.model.CallPlatform
 
 data class SocialCallLaunchResult(
@@ -17,9 +18,9 @@ data class SocialCallLaunchResult(
 
 /**
  * Launches real phone & social-app calls using zero dangerous permissions:
- * - Phone: ACTION_DIAL (`tel:`)
- * - WhatsApp / Telegram / Instagram / Viber: scoped deep link with graceful app-launch fallback
- * - Messenger / Signal / Discord / LINE / Zoom / Meet: direct app launch intent
+ * - Phone: ACTION_DIAL (`tel:`) with device contact name-to-number resolution.
+ * - WhatsApp / Telegram / Instagram / Viber: scoped deep link with graceful app-launch fallback.
+ * - Messenger / Signal / Discord / LINE / Zoom / Meet: direct app launch intent.
  */
 object SocialCallLauncher {
 
@@ -41,6 +42,19 @@ object SocialCallLauncher {
         }
     }
 
+    private fun resolveContactNumberByName(context: Context, nameQuery: String): String? {
+        if (nameQuery.isBlank()) return null
+        return runCatching {
+            val uri = Uri.withAppendedPath(ContactsContract.CommonDataKinds.Phone.CONTENT_FILTER_URI, Uri.encode(nameQuery))
+            val projection = arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER, ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+            context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    cursor.getString(0)
+                } else null
+            }
+        }.getOrNull()
+    }
+
     fun placeCall(
         context: Context,
         platform: CallPlatform,
@@ -48,20 +62,30 @@ object SocialCallLauncher {
         relationshipInput: String = ""
     ): SocialCallLaunchResult {
         val trimmed = targetInput.trim()
-        val matched = CallJournalDocumentStore.findMatchingPerson(context, trimmed)
-        val resolvedName = matched?.displayName ?: trimmed.ifBlank { "Contact" }
+        val matchedPerson = CallJournalDocumentStore.findMatchingPerson(context, trimmed)
+        val resolvedName = matchedPerson?.displayName ?: trimmed.ifBlank { "Contact" }
+        
+        val contactNumber = if (!looksLikePhoneOrHandle(trimmed)) {
+            resolveContactNumberByName(context, trimmed)
+        } else null
+
         val resolvedTarget = when {
             looksLikePhoneOrHandle(trimmed) -> trimmed
-            matched != null && matched.phoneOrHandle.isNotBlank() -> matched.phoneOrHandle
+            matchedPerson != null && matchedPerson.phoneOrHandle.isNotBlank() -> matchedPerson.phoneOrHandle
+            contactNumber != null && contactNumber.isNotBlank() -> contactNumber
             else -> trimmed
         }
-        val resolvedRel = relationshipInput.trim().ifBlank { matched?.relationship.orEmpty() }
+        val resolvedRel = relationshipInput.trim().ifBlank { matchedPerson?.relationship.orEmpty() }
         val pm = context.packageManager
 
         val opened = when (platform) {
             CallPlatform.PHONE -> {
-                val dialDigits = resolvedTarget.replace(Regex("[^+0-9*#]"), "")
-                val uri = if (dialDigits.isNotBlank()) Uri.parse("tel:$dialDigits") else Uri.parse("tel:")
+                val dialTarget = if (looksLikePhoneOrHandle(resolvedTarget)) {
+                    resolvedTarget.replace(Regex("[^+0-9*#]"), "")
+                } else {
+                    contactNumber ?: resolvedTarget
+                }
+                val uri = if (dialTarget.isNotBlank()) Uri.parse("tel:$dialTarget") else Uri.parse("tel:")
                 startSafe(context, Intent(Intent.ACTION_DIAL, uri))
             }
             CallPlatform.WHATSAPP -> {

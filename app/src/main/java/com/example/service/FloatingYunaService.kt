@@ -786,19 +786,27 @@ class FloatingYunaService : Service() {
         val snap = FloatingYunaStateHolder.state.value
         val resolvedBubbleAlpha = FloatingYunaStateHolder.clampBubbleOpacity(snap.bubbleOpacity)
         val resolvedTimeoutMs = FloatingYunaStateHolder.bubbleTimeoutMs(snap.bubbleDurationSeconds)
+        val maskState = AvatarMaskStateHolder.state.value
+        val isMaskOn = maskState.isActive
+        val primaryColor = if (isMaskOn) maskState.persona.primaryColorHex.toInt() else Color.parseColor("#7C4DFF")
+
         val bubble = TextView(this).apply {
             this.text = text
             alpha = resolvedBubbleAlpha
-            setTextColor(Color.parseColor("#2A223A"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            maxWidth = dp(200f)
-            setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
-            background = GradientDrawable().apply {
+            setTextColor(Color.parseColor("#1C1628"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            maxWidth = dp(216f)
+            setPadding(dp(14f), dp(10f), dp(14f), dp(10f))
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(
+                Color.rgb(255, 252, 255),
+                Color.rgb(244, 238, 255)
+            )).apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(16f).toFloat()
-                setColor(Color.rgb(255, 250, 255))
-                setStroke(dp(1f), Color.argb(115, 148, 122, 210))
+                cornerRadius = dp(18f).toFloat()
+                setStroke(dp(1.6f), primaryColor)
             }
+            setShadowLayer(dp(6f).toFloat(), 0f, dp(3f).toFloat(), Color.argb(85, Color.red(primaryColor), Color.green(primaryColor), Color.blue(primaryColor)))
             setOnClickListener {
                 val target = activeBubbles.find { it.view === this }
                 if (target != null) {

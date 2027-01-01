@@ -198,7 +198,7 @@ fun YunaSkillsScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 400.dp)
+                    .height(360.dp)
             ) {
                 if (skills.isEmpty()) {
                     item {

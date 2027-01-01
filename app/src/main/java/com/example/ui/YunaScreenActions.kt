@@ -11,6 +11,7 @@ import com.example.model.AvatarMaskPersona
 import com.example.model.CallAssistantMode
 import com.example.model.CallPlatform
 import com.example.model.CallerPersonProfile
+import com.example.model.BreakActivity
 import com.example.model.DailyMood
 import com.example.model.FocusPhase
 import com.example.model.MusicGenre
@@ -132,6 +133,14 @@ data class YunaSettingsActions(
     val onToggleFocusPanel: () -> Unit = {},
     val onCloseFocusPanel: () -> Unit = {},
     val onSelectFocusMinutes: (Int, FocusPhase) -> Unit = { _, _ -> },
+    val onSelectPomodoroPreset: (Int, Int, Int) -> Unit = { _, _, _ -> },
+    val onUpdateStudyGoal: (String) -> Unit = {},
+    val onSkipFocusPhase: () -> Unit = {},
+    val onSelectBreakActivity: (BreakActivity) -> Unit = {},
+    val onTogglePomodoroVoiceCoach: (Boolean) -> Unit = {},
+    val onTogglePomodoroAutoAdvance: (Boolean) -> Unit = {},
+    val onTriggerPomodoroCheer: () -> Unit = {},
+    val onDismissPomodoroCelebration: () -> Unit = {},
     val onToggleFocusStartPause: () -> Unit = {},
     val onResetFocusTimer: () -> Unit = {},
     val onOpenReminders: () -> Unit = {},

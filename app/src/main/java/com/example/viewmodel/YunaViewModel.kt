@@ -113,6 +113,7 @@ import com.example.model.ParsedToolIntent
 import com.example.model.PendingGeminiFallbackPrompt
 import com.example.model.PendingOnlineSendPrompt
 import com.example.model.PreparedToolDraft
+import com.example.model.BreakActivity
 import com.example.model.FocusPhase
 import com.example.model.FocusTimerState
 import com.example.model.GameStats
@@ -144,6 +145,7 @@ import com.example.service.CameraFrameHolder
 import com.example.service.FloatingYunaService
 import com.example.service.FloatingYunaStateHolder
 import com.example.service.OnDeviceScreenOcr
+import com.example.service.PomodoroCoachEngine
 import com.example.service.RecentBallTool
 import com.example.service.ScreenCaptureService
 import com.example.service.ScreenFrameHolder
@@ -2448,45 +2450,165 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectFocusMinutes(minutes: Int, phase: FocusPhase) {
         focusTimerJob?.cancel()
-        val secs = minutes * 60
+        val secs = minutes.coerceAtLeast(1) * 60
         _uiState.update {
+            val prev = it.focusTimer
             it.copy(
-                focusTimer = it.focusTimer.copy(
+                focusTimer = prev.copy(
                     isRunning = false,
                     isPaused = false,
                     phase = phase,
-                    selectedMinutes = if (phase == FocusPhase.FOCUS) minutes else it.focusTimer.selectedMinutes,
+                    selectedMinutes = if (phase == FocusPhase.FOCUS) minutes.coerceAtLeast(1) else prev.selectedMinutes,
+                    selectedBreakMinutes = if (phase == FocusPhase.BREAK) minutes.coerceAtLeast(1) else prev.selectedBreakMinutes,
+                    selectedLongBreakMinutes = if (phase == FocusPhase.LONG_BREAK) minutes.coerceAtLeast(1) else prev.selectedLongBreakMinutes,
                     totalSeconds = secs,
-                    remainingSeconds = secs
+                    remainingSeconds = secs,
+                    celebrationBanner = null,
+                    encouragementLine = when (phase) {
+                        FocusPhase.FOCUS -> "Ready for a ${minutes}m study round! Tap Start when you're set."
+                        FocusPhase.BREAK -> "${minutes}m short break queued — ${prev.activeBreakActivity.title} ready~"
+                        FocusPhase.LONG_BREAK -> "${minutes}m long break queued! You deserve a real breather."
+                    },
+                    encouragementTick = System.currentTimeMillis()
                 )
             )
         }
+    }
+
+    fun selectPomodoroPreset(focusMinutes: Int, shortBreakMinutes: Int, longBreakMinutes: Int) {
+        focusTimerJob?.cancel()
+        val focusSecs = focusMinutes.coerceAtLeast(1) * 60
+        _uiState.update {
+            val prev = it.focusTimer
+            it.copy(
+                focusTimer = prev.copy(
+                    isRunning = false,
+                    isPaused = false,
+                    phase = FocusPhase.FOCUS,
+                    selectedMinutes = focusMinutes.coerceAtLeast(1),
+                    selectedBreakMinutes = shortBreakMinutes.coerceAtLeast(1),
+                    selectedLongBreakMinutes = longBreakMinutes.coerceAtLeast(1),
+                    totalSeconds = focusSecs,
+                    remainingSeconds = focusSecs,
+                    celebrationBanner = null,
+                    encouragementLine = "Preset set: ${focusMinutes}m study / ${shortBreakMinutes}m break / ${longBreakMinutes}m long break!",
+                    encouragementTick = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    fun updateStudyGoal(goal: String) {
+        val cleaned = goal.take(60)
+        _uiState.update {
+            it.copy(focusTimer = it.focusTimer.copy(studyGoalLabel = cleaned))
+        }
+    }
+
+    fun selectBreakActivity(activity: BreakActivity) {
+        _uiState.update {
+            val prev = it.focusTimer
+            it.copy(
+                focusTimer = prev.copy(
+                    activeBreakActivity = activity,
+                    encouragementLine = if (prev.isBreakPhase) activity.guideLine else prev.encouragementLine,
+                    encouragementTick = if (prev.isBreakPhase) System.currentTimeMillis() else prev.encouragementTick
+                ),
+                speechBubble = if (prev.isBreakPhase) activity.guideLine else it.speechBubble
+            )
+        }
+        if (_uiState.value.focusTimer.isBreakPhase) {
+            scheduleSpeechBubbleHide()
+        }
+    }
+
+    fun togglePomodoroVoiceCoach(enabled: Boolean) {
+        _uiState.update {
+            it.copy(focusTimer = it.focusTimer.copy(voiceCoachEnabled = enabled))
+        }
+    }
+
+    fun togglePomodoroAutoAdvance(enabled: Boolean) {
+        _uiState.update {
+            it.copy(focusTimer = it.focusTimer.copy(autoAdvanceBreaks = enabled))
+        }
+    }
+
+    fun dismissPomodoroCelebration() {
+        _uiState.update {
+            it.copy(focusTimer = it.focusTimer.copy(celebrationBanner = null))
+        }
+    }
+
+    fun triggerPomodoroCheer() {
+        val current = _uiState.value.focusTimer
+        val cheer = PomodoroCoachEngine.onCheerBoost(current, System.currentTimeMillis())
+        _uiState.update {
+            it.copy(
+                focusTimer = it.focusTimer.copy(
+                    encouragementLine = cheer.text,
+                    encouragementTick = System.currentTimeMillis()
+                ),
+                expression = cheer.expression,
+                speechBubble = cheer.text,
+                reactionBurstId = System.currentTimeMillis()
+            )
+        }
+        if (current.voiceCoachEnabled && _uiState.value.voiceRepliesEnabled && cheer.shouldSpeak) {
+            voiceManager.speak(cheer.text, cheer.expression)
+        } else {
+            scheduleExpressionReset(2600L)
+        }
+        scheduleSpeechBubbleHide()
+    }
+
+    fun skipFocusPhase() {
+        focusTimerJob?.cancel()
+        val current = _uiState.value.focusTimer
+        transitionToNextPomodoroPhase(current, completedNormally = false)
     }
 
     fun toggleFocusStartPause() {
         val current = _uiState.value.focusTimer
         if (current.isRunning) {
             focusTimerJob?.cancel()
+            val pausedMsg = PomodoroCoachEngine.onPause(System.currentTimeMillis())
             _uiState.update {
-                it.copy(focusTimer = current.copy(isRunning = false, isPaused = true))
+                it.copy(
+                    focusTimer = current.copy(
+                        isRunning = false,
+                        isPaused = true,
+                        encouragementLine = pausedMsg.text,
+                        encouragementTick = System.currentTimeMillis()
+                    ),
+                    expression = pausedMsg.expression
+                )
             }
             return
         }
+        val wasPaused = current.isPaused && current.remainingSeconds < current.totalSeconds
         val startSecs = if (current.remainingSeconds <= 0) current.totalSeconds else current.remainingSeconds
+        val msg = if (wasPaused) {
+            PomodoroCoachEngine.onResume(current, System.currentTimeMillis())
+        } else {
+            PomodoroCoachEngine.onPhaseStart(current, System.currentTimeMillis())
+        }
         _uiState.update {
             it.copy(
                 focusTimer = current.copy(
                     isRunning = true,
                     isPaused = false,
-                    remainingSeconds = startSecs
+                    remainingSeconds = startSecs,
+                    celebrationBanner = null,
+                    encouragementLine = msg.text,
+                    encouragementTick = System.currentTimeMillis()
                 ),
-                expression = if (current.phase == FocusPhase.BREAK) YunaExpression.HAPPY else YunaExpression.THINKING,
-                speechBubble = if (current.phase == FocusPhase.BREAK) {
-                    "Stretch, sip water, and rest your eyes~"
-                } else {
-                    "Cozy focus time on! I'm right here with you."
-                }
+                expression = msg.expression,
+                speechBubble = msg.text
             )
+        }
+        if (!wasPaused && current.voiceCoachEnabled && _uiState.value.voiceRepliesEnabled && msg.shouldSpeak) {
+            voiceManager.speak(msg.text, msg.expression)
         }
         scheduleSpeechBubbleHide()
         startFocusTicker()
@@ -2495,16 +2617,89 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
     fun resetFocusTimer() {
         focusTimerJob?.cancel()
         val current = _uiState.value.focusTimer
-        val resetSecs = if (current.phase == FocusPhase.BREAK) 5 * 60 else current.selectedMinutes * 60
+        val resetSecs = when (current.phase) {
+            FocusPhase.FOCUS -> current.selectedMinutes * 60
+            FocusPhase.BREAK -> current.selectedBreakMinutes * 60
+            FocusPhase.LONG_BREAK -> current.selectedLongBreakMinutes * 60
+        }
         _uiState.update {
             it.copy(
                 focusTimer = current.copy(
                     isRunning = false,
                     isPaused = false,
                     totalSeconds = resetSecs,
-                    remainingSeconds = resetSecs
+                    remainingSeconds = resetSecs,
+                    celebrationBanner = null,
+                    encouragementLine = "Timer reset! Tap Start whenever you're ready~",
+                    encouragementTick = System.currentTimeMillis()
                 )
             )
+        }
+    }
+
+    private fun transitionToNextPomodoroPhase(timer: FocusTimerState, completedNormally: Boolean) {
+        val finishedFocus = timer.phase == FocusPhase.FOCUS
+        val doneCount = if (finishedFocus && completedNormally) timer.completedSessions + 1 else timer.completedSessions
+        val addedMinutes = if (finishedFocus && completedNormally) timer.selectedMinutes else 0
+        val nextPhase = when {
+            finishedFocus -> {
+                if (timer.currentCycleIndex >= timer.cyclesBeforeLongBreak) FocusPhase.LONG_BREAK else FocusPhase.BREAK
+            }
+            else -> FocusPhase.FOCUS
+        }
+        val nextCycleIndex = when {
+            finishedFocus -> timer.currentCycleIndex
+            timer.phase == FocusPhase.LONG_BREAK -> 1
+            else -> ((timer.currentCycleIndex) % timer.cyclesBeforeLongBreak) + 1
+        }
+        val nextTotal = when (nextPhase) {
+            FocusPhase.FOCUS -> timer.selectedMinutes * 60
+            FocusPhase.BREAK -> timer.selectedBreakMinutes * 60
+            FocusPhase.LONG_BREAK -> timer.selectedLongBreakMinutes * 60
+        }
+        val nextActivity = if (nextPhase != FocusPhase.FOCUS) {
+            PomodoroCoachEngine.nextBreakActivityAfter(timer.activeBreakActivity)
+        } else {
+            timer.activeBreakActivity
+        }
+        val coachMsg = PomodoroCoachEngine.onPhaseComplete(
+            finishedPhase = timer.phase,
+            nextPhase = nextPhase,
+            completedSessions = doneCount,
+            nextBreakActivity = nextActivity
+        )
+        val shouldAutoRun = completedNormally && timer.autoAdvanceBreaks
+        activeSpeechExpression = coachMsg.expression
+        _uiState.update {
+            it.copy(
+                focusTimer = it.focusTimer.copy(
+                    isRunning = shouldAutoRun,
+                    isPaused = false,
+                    phase = nextPhase,
+                    currentCycleIndex = nextCycleIndex,
+                    totalSeconds = nextTotal,
+                    remainingSeconds = nextTotal,
+                    completedSessions = doneCount,
+                    totalFocusMinutesToday = it.focusTimer.totalFocusMinutesToday + addedMinutes,
+                    activeBreakActivity = nextActivity,
+                    encouragementLine = coachMsg.text,
+                    encouragementTick = System.currentTimeMillis(),
+                    celebrationBanner = if (completedNormally) coachMsg.text else null
+                ),
+                expression = coachMsg.expression,
+                speechBubble = coachMsg.text,
+                reactionBurstId = System.currentTimeMillis()
+            )
+        }
+        if (completedNormally && timer.voiceCoachEnabled && _uiState.value.voiceRepliesEnabled) {
+            voiceManager.speak(coachMsg.text, coachMsg.expression)
+        } else {
+            scheduleExpressionReset(3200L)
+        }
+        scheduleSpeechBubbleHide()
+        if (completedNormally) showSnack(coachMsg.text)
+        if (shouldAutoRun) {
+            startFocusTicker()
         }
     }
 
@@ -2517,42 +2712,29 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
                 if (!timer.isRunning) break
                 val next = timer.remainingSeconds - 1
                 if (next <= 0) {
-                    val finishedFocus = timer.phase == FocusPhase.FOCUS
-                    val nextPhase = if (finishedFocus) FocusPhase.BREAK else FocusPhase.FOCUS
-                    val nextTotal = if (finishedFocus) 5 * 60 else timer.selectedMinutes * 60
-                    val doneCount = if (finishedFocus) timer.completedSessions + 1 else timer.completedSessions
-                    val line = if (finishedFocus) {
-                        "Yay, session done! Time for a cozy 5-minute break~"
-                    } else {
-                        "Break's up! Ready for another cozy round?"
-                    }
-                    activeSpeechExpression = if (finishedFocus) YunaExpression.HAPPY else YunaExpression.TALKING
-                    _uiState.update {
-                        it.copy(
-                            focusTimer = FocusTimerState(
-                                isRunning = false,
-                                isPaused = false,
-                                phase = nextPhase,
-                                selectedMinutes = timer.selectedMinutes,
-                                totalSeconds = nextTotal,
-                                remainingSeconds = nextTotal,
-                                completedSessions = doneCount
-                            ),
-                            expression = YunaExpression.HAPPY,
-                            speechBubble = line,
-                            reactionBurstId = System.currentTimeMillis()
-                        )
-                    }
-                    if (_uiState.value.voiceRepliesEnabled) {
-                        voiceManager.speak(line, YunaExpression.HAPPY)
-                    } else {
-                        scheduleExpressionReset(3200L)
-                    }
-                    scheduleSpeechBubbleHide()
-                    showSnack(line)
+                    transitionToNextPomodoroPhase(timer, completedNormally = true)
                     break
                 } else {
-                    _uiState.update { it.copy(focusTimer = timer.copy(remainingSeconds = next)) }
+                    val milestone = PomodoroCoachEngine.milestoneForTick(timer, next)
+                    if (milestone != null) {
+                        _uiState.update {
+                            it.copy(
+                                focusTimer = it.focusTimer.copy(
+                                    remainingSeconds = next,
+                                    encouragementLine = milestone.text,
+                                    encouragementTick = System.currentTimeMillis()
+                                ),
+                                expression = milestone.expression,
+                                speechBubble = milestone.text
+                            )
+                        }
+                        if (timer.voiceCoachEnabled && _uiState.value.voiceRepliesEnabled && milestone.shouldSpeak) {
+                            voiceManager.speak(milestone.text, milestone.expression)
+                        }
+                        scheduleSpeechBubbleHide()
+                    } else {
+                        _uiState.update { it.copy(focusTimer = it.focusTimer.copy(remainingSeconds = next)) }
+                    }
                 }
             }
         }

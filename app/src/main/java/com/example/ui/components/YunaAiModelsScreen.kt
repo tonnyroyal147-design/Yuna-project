@@ -144,7 +144,7 @@ fun YunaAiModelsScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier
                     .widthIn(max = 600.dp)
-                    .fillMaxSize()
+                    .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 10.dp)
                     .padding(bottom = 24.dp)
