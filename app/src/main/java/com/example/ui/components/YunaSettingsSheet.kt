@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Checkroom
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Face
@@ -47,11 +48,13 @@ import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.MeetingRoom
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PanTool
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.ViewInAr
 import androidx.compose.material.icons.rounded.Weekend
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Widgets
@@ -203,6 +206,7 @@ fun YunaSettingsSheet(
     var nameInput by remember(state.memory.userName) { mutableStateOf(state.memory.userName) }
     var prefsInput by remember(state.memory.preferences) { mutableStateOf(state.memory.preferences) }
     var confirmForget by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
     var page by remember { mutableStateOf(initialPage) }
     val pageScroll = remember(page) { ScrollState(0) }
 
@@ -294,19 +298,110 @@ fun YunaSettingsSheet(
             }
 
             if (page == SettingsPage.HOME) {
-                SettingsMenuCard {
-                    SettingsMenuRow(Icons.Rounded.Person, "Account", "settings_page_account") { page = SettingsPage.ACCOUNT }
-                }
-                SettingsMenuCard {
-                    SettingsMenuRow(Icons.Rounded.Palette, "Appearance", "settings_page_appearance") { page = SettingsPage.APPEARANCE }
-                    SettingsMenuRow(Icons.Rounded.Favorite, "Your Yuna", "settings_page_yuna") { page = SettingsPage.YUNA }
-                    SettingsMenuRow(Icons.Rounded.Tune, "Capabilities", "settings_page_capabilities") { page = SettingsPage.CAPABILITIES }
-                    SettingsMenuRow(Icons.Rounded.Widgets, "Floating ball", "settings_page_floating") { page = SettingsPage.FLOATING }
-                }
-                SettingsMenuCard {
-                    SettingsMenuRow(Icons.Rounded.GraphicEq, "Voice", "open_voice_settings_button", onOpenVoice)
-                    SettingsMenuRow(Icons.Rounded.Refresh, "Sync and data", "settings_page_sync") { page = SettingsPage.SYNC }
-                    SettingsMenuRow(Icons.Rounded.AutoAwesome, "App and updates", "settings_page_app") { page = SettingsPage.APP }
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Search settings (voice, memory, calls, theme…)") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (searchQuery.isNotBlank()) {
+                            IconButton(
+                                onClick = { searchQuery = "" },
+                                modifier = Modifier.testTag("settings_search_clear")
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_search_input")
+                )
+
+                val searchResults = remember(searchQuery) { YunaSettingsCatalog.filter(searchQuery) }
+                if (searchQuery.isNotBlank()) {
+                    if (searchResults.isEmpty()) {
+                        Text(
+                            text = "No matching settings for \"$searchQuery\".",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+                        )
+                    } else {
+                        SettingsMenuCard {
+                            searchResults.forEachIndexed { idx, entry ->
+                                if (idx > 0) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            searchQuery = ""
+                                            when (entry.target) {
+                                                SettingsShortcutTarget.PAGE_ACCOUNT -> page = SettingsPage.ACCOUNT
+                                                SettingsShortcutTarget.PAGE_APPEARANCE -> page = SettingsPage.APPEARANCE
+                                                SettingsShortcutTarget.PAGE_YUNA -> page = SettingsPage.YUNA
+                                                SettingsShortcutTarget.PAGE_CAPABILITIES -> page = SettingsPage.CAPABILITIES
+                                                SettingsShortcutTarget.PAGE_FLOATING -> page = SettingsPage.FLOATING
+                                                SettingsShortcutTarget.PAGE_SYNC -> page = SettingsPage.SYNC
+                                                SettingsShortcutTarget.PAGE_APP -> page = SettingsPage.APP
+                                                SettingsShortcutTarget.OPEN_VOICE -> onOpenVoice()
+                                                SettingsShortcutTarget.OPEN_MEMORY -> onOpenMemory()
+                                            }
+                                        }
+                                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                                        .testTag(entry.testTag)
+                                ) {
+                                    Icon(entry.icon, contentDescription = null, modifier = Modifier.size(20.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(entry.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                                        Text(
+                                            entry.subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Icon(
+                                        Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    SettingsGroupHeader("Personalize")
+                    SettingsMenuCard {
+                        SettingsMenuRow(Icons.Rounded.Person, "Account", "settings_page_account") { page = SettingsPage.ACCOUNT }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                        SettingsMenuRow(Icons.Rounded.Palette, "Appearance", "settings_page_appearance") { page = SettingsPage.APPEARANCE }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                        SettingsMenuRow(Icons.Rounded.Favorite, "Your Yuna", "settings_page_yuna") { page = SettingsPage.YUNA }
+                    }
+                    SettingsGroupHeader("Voice & Memory")
+                    SettingsMenuCard {
+                        SettingsMenuRow(Icons.Rounded.GraphicEq, "Voice", "open_voice_settings_button", onOpenVoice)
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                        SettingsMenuRow(Icons.Rounded.Psychology, "Memory", "settings_open_memory_row", onOpenMemory)
+                    }
+                    SettingsGroupHeader("Tools & System")
+                    SettingsMenuCard {
+                        SettingsMenuRow(Icons.Rounded.Tune, "Capabilities", "settings_page_capabilities") { page = SettingsPage.CAPABILITIES }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                        SettingsMenuRow(Icons.Rounded.Widgets, "Floating ball", "settings_page_floating") { page = SettingsPage.FLOATING }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                        SettingsMenuRow(Icons.Rounded.Refresh, "Sync and data", "settings_page_sync") { page = SettingsPage.SYNC }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                        SettingsMenuRow(Icons.Rounded.AutoAwesome, "App and updates", "settings_page_app") { page = SettingsPage.APP }
+                    }
                 }
             }
             if (page == SettingsPage.ACCOUNT) {

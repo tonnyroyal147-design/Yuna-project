@@ -19,6 +19,7 @@ import com.example.R
  */
 object YunaNotificationHelper {
     const val REMINDER_CHANNEL_ID = "yuna_reminders_general"
+    const val POMODORO_CHANNEL_ID = "yuna_pomodoro_alerts"
 
     fun hasNotificationPermission(context: Context): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -105,6 +106,50 @@ object YunaNotificationHelper {
             .setAutoCancel(true)
             .build()
 
+        nm.notify(notifId, notification)
+        return true
+    }
+
+    fun postPomodoroNotification(
+        context: Context,
+        title: String,
+        message: String,
+        notifId: Int
+    ): Boolean {
+        if (!hasNotificationPermission(context)) return false
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                POMODORO_CHANNEL_ID,
+                "Study Pomodoro",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                enableVibration(true)
+                description = "Alerts when a study or break round completes"
+            }
+            nm.createNotificationChannel(channel)
+        }
+        val immutable = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+        val openAppIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val openAppPending = PendingIntent.getActivity(
+            context,
+            notifId,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or immutable
+        )
+        val notification = NotificationCompat.Builder(context, POMODORO_CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setContentIntent(openAppPending)
+            .setAutoCancel(true)
+            .build()
         nm.notify(notifId, notification)
         return true
     }

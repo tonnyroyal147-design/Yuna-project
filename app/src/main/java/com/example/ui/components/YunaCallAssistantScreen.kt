@@ -229,6 +229,17 @@ fun YunaCallAssistantScreen(
                         }
                     }
 
+                    // Built-in diagnostics + 1-tap voice test
+                    YunaCallDiagnosticsCard(
+                        state = state,
+                        activeVoiceName = activeVoice.name,
+                        resolvedLanguageName = resolvedPreviewLang.displayName,
+                        onRequestScreeningRole = onRequestScreeningRole,
+                        onRequestCallPermissions = onRequestCallPermissions,
+                        onTestGreeting = { onTestGreeting(state.defaultGreeting) },
+                        onOpenVoiceStudio = onOpenVoiceStudio
+                    )
+
                     Surface(
                         shape = RoundedCornerShape(22.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,

@@ -145,6 +145,7 @@ import com.example.service.CameraFrameHolder
 import com.example.service.FloatingYunaService
 import com.example.service.FloatingYunaStateHolder
 import com.example.service.OnDeviceScreenOcr
+import com.example.service.PomodoroAlertReceiver
 import com.example.service.PomodoroCoachEngine
 import com.example.service.PomodoroStore
 import com.example.service.QuickDockUsageStore
@@ -2495,6 +2496,7 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectFocusMinutes(minutes: Int, phase: FocusPhase) {
         focusTimerJob?.cancel()
+        PomodoroAlertReceiver.cancelRoundAlert(getApplication())
         val secs = minutes.coerceAtLeast(1) * 60
         _uiState.update {
             val prev = it.focusTimer
@@ -2522,6 +2524,7 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectPomodoroPreset(focusMinutes: Int, shortBreakMinutes: Int, longBreakMinutes: Int) {
         focusTimerJob?.cancel()
+        PomodoroAlertReceiver.cancelRoundAlert(getApplication())
         val f = focusMinutes.coerceAtLeast(1)
         val sb = shortBreakMinutes.coerceAtLeast(1)
         val lb = longBreakMinutes.coerceAtLeast(1)
@@ -2639,6 +2642,7 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun skipFocusPhase() {
         focusTimerJob?.cancel()
+        PomodoroAlertReceiver.cancelRoundAlert(getApplication())
         val current = _uiState.value.focusTimer
         transitionToNextPomodoroPhase(current, completedNormally = false)
     }
@@ -2647,6 +2651,7 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
         val current = _uiState.value.focusTimer
         if (current.isRunning) {
             focusTimerJob?.cancel()
+            PomodoroAlertReceiver.cancelRoundAlert(getApplication())
             val pausedMsg = PomodoroCoachEngine.onPause(System.currentTimeMillis())
             _uiState.update {
                 it.copy(
@@ -2686,11 +2691,13 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
             voiceManager.speak(msg.text, msg.expression)
         }
         scheduleSpeechBubbleHide()
+        schedulePomodoroBackgroundAlert(current.phase, startSecs)
         startFocusTicker()
     }
 
     fun resetFocusTimer() {
         focusTimerJob?.cancel()
+        PomodoroAlertReceiver.cancelRoundAlert(getApplication())
         val current = _uiState.value.focusTimer
         val resetSecs = when (current.phase) {
             FocusPhase.FOCUS -> current.selectedMinutes * 60
@@ -2780,10 +2787,26 @@ class YunaViewModel(application: Application) : AndroidViewModel(application) {
             scheduleExpressionReset(3200L)
         }
         scheduleSpeechBubbleHide()
+        PomodoroAlertReceiver.cancelRoundAlert(getApplication())
         if (completedNormally) showSnack(coachMsg.text)
         if (shouldAutoRun) {
+            schedulePomodoroBackgroundAlert(nextPhase, nextTotal)
             startFocusTicker()
         }
+    }
+
+    private fun schedulePomodoroBackgroundAlert(phase: FocusPhase, delaySeconds: Int) {
+        val title = when (phase) {
+            FocusPhase.FOCUS -> "Study round complete!"
+            FocusPhase.BREAK -> "Short break finished"
+            FocusPhase.LONG_BREAK -> "Long break finished"
+        }
+        val message = when (phase) {
+            FocusPhase.FOCUS -> "Great focus! Open Yuna to enjoy your animated break."
+            FocusPhase.BREAK -> "Feeling refreshed? Ready for your next study round!"
+            FocusPhase.LONG_BREAK -> "Welcome back — let's start a fresh Pomodoro cycle!"
+        }
+        PomodoroAlertReceiver.scheduleRoundAlert(getApplication(), delaySeconds, title, message)
     }
 
     private fun startFocusTicker() {
